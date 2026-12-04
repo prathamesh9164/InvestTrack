@@ -1,0 +1,25 @@
+name: Daily Portfolio Snapshot & SIP Schedule
+
+on:
+  schedule:
+    # 22:45 UTC (04:15 IST Tue-Sat), after India, MF NAV, and US market closes
+    - cron: "45 22 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  snapshot-and-sip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger SIP installment schedule check
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 15 --max-time 90 \
+            -X POST \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.INVESTTRACK_BACKEND_URL }}/api/cron/generate-sip-installments/"
+
+      - name: Trigger daily portfolio snapshot
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 15 --max-time 90 \
+            -X POST \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.INVESTTRACK_BACKEND_URL }}/api/cron/generate-daily-snapshot/"

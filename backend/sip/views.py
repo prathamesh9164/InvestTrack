@@ -1,0 +1,179 @@
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from mutual_funds.models import MutualFundScheme
+from .models import SIPInstallment, SIPPlan
+from .serializers import (
+    ExecuteInstallmentSerializer,
+    InstallmentNoteSerializer,
+    SIPInstallmentSerializer,
+    SIPPlanCreateSerializer,
+    SIPPlanSerializer,
+    SIPPlanUpdateSerializer,
+)
+from .services import (
+    cancel_sip_plan,
+    create_sip_plan,
+    execute_installment,
+    fail_installment,
+    generate_installments_for_plan,
+    pause_sip_plan,
+    resume_sip_plan,
+    skip_installment,
+)
+
+
+class SIPPlanListCreateView(APIView):
+    """GET /api/sips/ & POST /api/sips/"""
+
+    def get(self, request):
+        plans = SIPPlan.objects.select_related("asset__mutual_fund_scheme").prefetch_related(
+            "installments"
+        )
+        status_filter = request.query_params.get("status", "").strip().upper()
+        if status_filter:
+            plans = plans.filter(status=status_filter)
+        return Response(
+            {"results": SIPPlanSerializer(plans, many=True).data},
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = SIPPlanCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scheme = get_object_or_404(
+            MutualFundScheme.objects.select_related("asset"),
+            pk=data["scheme_id"],
+        )
+        plan = create_sip_plan(
+            scheme=scheme,
+            name=data.get("name", ""),
+            monthly_amount=data["monthly_amount"],
+            start_date=data["start_date"],
+            end_date=data.get("end_date"),
+            installment_day=data["installment_day"],
+            total_planned_installments=data.get("total_planned_installments"),
+            horizon_months=data.get("horizon_months", 12),
+        )
+        return Response(SIPPlanSerializer(plan).data, status=status.HTTP_201_CREATED)
+
+
+class SIPPlanDetailView(APIView):
+    """GET / PATCH /api/sips/{id}/"""
+
+    def get(self, request, pk):
+        plan = get_object_or_404(
+            SIPPlan.objects.select_related("asset__mutual_fund_scheme").prefetch_related(
+                "installments"
+            ),
+            pk=pk,
+        )
+        return Response(SIPPlanSerializer(plan).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        serializer = SIPPlanUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        if "monthly_amount" in data and data["monthly_amount"] <= 0:
+            raise ValidationError({"monthly_amount": "Amount must be greater than zero."})
+        if "end_date" in data and data["end_date"] is not None and data["end_date"] < plan.start_date:
+            raise ValidationError({"end_date": "End date cannot be earlier than start date."})
+
+        for field, val in data.items():
+            setattr(plan, field, val)
+        plan.save()
+        return Response(SIPPlanSerializer(plan).data, status=status.HTTP_200_OK)
+
+
+class SIPPlanPauseView(APIView):
+    """POST /api/sips/{id}/pause/"""
+
+    def post(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        updated = pause_sip_plan(plan)
+        return Response(SIPPlanSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPPlanResumeView(APIView):
+    """POST /api/sips/{id}/resume/"""
+
+    def post(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        updated = resume_sip_plan(plan)
+        return Response(SIPPlanSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPPlanCancelView(APIView):
+    """POST /api/sips/{id}/cancel/"""
+
+    def post(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        updated = cancel_sip_plan(plan)
+        return Response(SIPPlanSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPPlanGenerateInstallmentsView(APIView):
+    """POST /api/sips/{id}/generate-installments/"""
+
+    def post(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        horizon = int(request.data.get("horizon_months", 12))
+        created = generate_installments_for_plan(plan, horizon_months=horizon)
+        return Response(
+            {
+                "generated_count": len(created),
+                "installments": SIPInstallmentSerializer(created, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class SIPInstallmentsListView(APIView):
+    """GET /api/sips/{id}/installments/"""
+
+    def get(self, request, pk):
+        plan = get_object_or_404(SIPPlan, pk=pk)
+        installments = plan.installments.order_by("due_date")
+        return Response(
+            {"results": SIPInstallmentSerializer(installments, many=True).data},
+            status=status.HTTP_200_OK,
+        )
+
+
+class SIPInstallmentExecuteView(APIView):
+    """POST /api/sips/installments/{id}/execute/"""
+
+    def post(self, request, pk):
+        installment = get_object_or_404(SIPInstallment, pk=pk)
+        serializer = ExecuteInstallmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = execute_installment(installment, **serializer.validated_data)
+        return Response(SIPInstallmentSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPInstallmentSkipView(APIView):
+    """POST /api/sips/installments/{id}/skip/"""
+
+    def post(self, request, pk):
+        installment = get_object_or_404(SIPInstallment, pk=pk)
+        serializer = InstallmentNoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = skip_installment(installment, notes=serializer.validated_data.get("notes", ""))
+        return Response(SIPInstallmentSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPInstallmentFailView(APIView):
+    """POST /api/sips/installments/{id}/fail/"""
+
+    def post(self, request, pk):
+        installment = get_object_or_404(SIPInstallment, pk=pk)
+        serializer = InstallmentNoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updated = fail_installment(installment, notes=serializer.validated_data.get("notes", ""))
+        return Response(SIPInstallmentSerializer(updated).data, status=status.HTTP_200_OK)

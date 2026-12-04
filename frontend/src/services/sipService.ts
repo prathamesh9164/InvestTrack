@@ -1,0 +1,60 @@
+import { apiRequest } from "@/services/apiClient";
+import type { CreateSIPPayload, SIPInstallment, SIPPlan } from "@/types/mutualFund";
+
+export const sipService = {
+  list: (statusFilter?: string) => {
+    const qs = statusFilter ? `?status=${statusFilter}` : "";
+    return apiRequest<{ results: SIPPlan[] }>(`/sips/${qs}`);
+  },
+
+  getById: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/`),
+
+  create: (payload: CreateSIPPayload) =>
+    apiRequest<SIPPlan>("/sips/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  pause: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/pause/`, { method: "POST" }),
+  resume: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/resume/`, { method: "POST" }),
+  cancel: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/cancel/`, { method: "POST" }),
+
+  generateInstallments: (id: string, horizonMonths = 12) =>
+    apiRequest<{ generated_count: number; installments: SIPInstallment[] }>(
+      `/sips/${id}/generate-installments/`,
+      {
+        method: "POST",
+        body: JSON.stringify({ horizon_months: horizonMonths }),
+      }
+    ),
+
+  getInstallments: (id: string) =>
+    apiRequest<{ results: SIPInstallment[] }>(`/sips/${id}/installments/`),
+
+  executeInstallment: (
+    installmentId: string,
+    payload: {
+      execution_date: string;
+      actual_amount: string;
+      nav: string;
+      units_allotted?: string | null;
+      notes?: string;
+    }
+  ) =>
+    apiRequest<SIPInstallment>(`/sips/installments/${installmentId}/execute/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  skipInstallment: (installmentId: string, notes = "") =>
+    apiRequest<SIPInstallment>(`/sips/installments/${installmentId}/skip/`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    }),
+
+  failInstallment: (installmentId: string, notes = "") =>
+    apiRequest<SIPInstallment>(`/sips/installments/${installmentId}/fail/`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    }),
+};

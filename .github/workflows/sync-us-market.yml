@@ -1,0 +1,18 @@
+name: Sync US Stock Prices (Massive EOD)
+
+on:
+  schedule:
+    # 22:30 UTC (04:00 IST Tue-Sat), safely after US market close across EST & EDT
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  sync-us:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger US stock EOD synchronization
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 15 --max-time 90 \
+            -X POST \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.INVESTTRACK_BACKEND_URL }}/api/cron/sync-us-stocks/"

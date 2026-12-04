@@ -1,0 +1,25 @@
+name: Sync Mutual Fund NAVs and USD/INR Rates
+
+on:
+  schedule:
+    # 16:30 UTC (22:00 IST), Monday-Friday after MF NAV & Frankfurter publication
+    - cron: "30 16 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  sync-nav-and-fx:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger MFapi.in NAV synchronization
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 15 --max-time 90 \
+            -X POST \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.INVESTTRACK_BACKEND_URL }}/api/cron/sync-mf-navs/"
+
+      - name: Trigger Frankfurter USD/INR synchronization
+        run: |
+          curl --fail --show-error --silent --retry 3 --retry-delay 15 --max-time 90 \
+            -X POST \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.INVESTTRACK_BACKEND_URL }}/api/cron/sync-exchange-rates/"
