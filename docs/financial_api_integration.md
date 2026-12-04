@@ -4,7 +4,7 @@
 
 | Asset Class | Provider | Data Type | Auth Required | Documentation |
 |---|---|---|---|---|
-| Indian Stocks & ETFs (NSE/BSE) | **Upstox API** | Delayed Quote / EOD V3 Candles | Yes (`UPSTOX_ACCESS_TOKEN`) | https://upstox.com/developer/api-documentation/ |
+| Indian Stocks & ETFs (NSE/BSE) | **Upstox API** | Delayed Quote / EOD V3 Candles | Yes (`UPSTOX_ANALYTICS_TOKEN`) | https://upstox.com/developer/api-documentation/ |
 | US Stocks & ETFs (NASDAQ/NYSE) | **Massive API** (Stocks Basic Free Plan) | End of Day (EOD) Aggregates | Yes (`MASSIVE_API_KEY`) | https://massive.com/docs/rest |
 | Indian Mutual Fund NAVs | **MFapi.in** | Daily EOD NAV | No | https://www.mfapi.in/docs/ |
 | USD / INR Reference FX | **Frankfurter API** | Daily Reference Rate | No | https://frankfurter.dev/ |
@@ -17,14 +17,14 @@ Add credentials only to `backend/.env` (never in `frontend/.env.local` or `NEXT_
 
 ```env
 MARKET_DATA_ENABLED=True
-UPSTOX_ACCESS_TOKEN=your_upstox_token
+UPSTOX_ANALYTICS_TOKEN=your_upstox_token
 MASSIVE_API_KEY=your_massive_api_key
 REDIS_URL=redis://127.0.0.1:6379/0
 MARKET_DATA_REQUEST_TIMEOUT=10
 ```
 
-- If `UPSTOX_ACCESS_TOKEN` or `MASSIVE_API_KEY` is omitted, that provider reports `NOT_CONFIGURED` without breaking the rest of the application.
-- Upstox access tokens expire daily per Upstox OAuth policy; regenerate the token in the Upstox Developer Console, update `UPSTOX_ACCESS_TOKEN` in `backend/.env`, and restart the Django/Celery processes.
+- If `UPSTOX_ANALYTICS_TOKEN` or `MASSIVE_API_KEY` is omitted, that provider reports `NOT_CONFIGURED` without breaking the rest of the application.
+- Upstox access tokens expire daily per Upstox OAuth policy; regenerate the token in the Upstox Developer Console, update `UPSTOX_ANALYTICS_TOKEN` in `backend/.env`, and restart the Django/Celery processes.
 
 ## 3. Instrument Mapping
 

@@ -32,7 +32,7 @@ def _mock_response(status_code=200, json_data=None):
 
 @override_settings(
     INVESTTRACK_API_KEY="test-secret-key",
-    UPSTOX_ACCESS_TOKEN="upstox-test-token",
+    UPSTOX_ANALYTICS_TOKEN="upstox-test-token",
     MASSIVE_API_KEY="massive-test-key",
     MARKET_DATA_ENABLED=True,
 )
@@ -251,7 +251,7 @@ class MarketDataIntegrationTests(TestCase):
         self.assertTrue(is_price_stale(old_date, "INDIA"))
         self.assertFalse(is_price_stale(date.today(), "INDIA"))
 
-        with override_settings(UPSTOX_ACCESS_TOKEN=""):
+        with override_settings(UPSTOX_ANALYTICS_TOKEN=""):
             log = sync_indian_stocks()
             self.assertEqual(log.status, MarketDataSyncLog.Status.NOT_CONFIGURED)
 

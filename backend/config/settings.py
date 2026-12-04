@@ -238,7 +238,9 @@ MARKET_DATA_ENABLED = os.environ.get("MARKET_DATA_ENABLED", "True").lower() in (
     "1",
     "yes",
 )
-UPSTOX_ACCESS_TOKEN = os.environ.get("UPSTOX_ACCESS_TOKEN", "")
+UPSTOX_ANALYTICS_TOKEN = os.environ.get("UPSTOX_ANALYTICS_TOKEN") or os.environ.get(
+    "UPSTOX_ACCESS_TOKEN", ""
+)
 MASSIVE_API_KEY = os.environ.get("MASSIVE_API_KEY", "")
 MARKET_DATA_REQUEST_TIMEOUT = int(os.environ.get("MARKET_DATA_REQUEST_TIMEOUT", "10"))
 

@@ -30,7 +30,7 @@ services:
         sync: false
       - key: CSRF_TRUSTED_ORIGINS
         sync: false
-      - key: UPSTOX_ACCESS_TOKEN
+      - key: UPSTOX_ANALYTICS_TOKEN
         sync: false
       - key: MASSIVE_API_KEY
         sync: false

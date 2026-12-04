@@ -20,4 +20,4 @@ python manage.py generate_daily_snapshot
 ## 3. Troubleshooting
 - **Render Cold Starts:** Free Web Services sleep after 15 minutes of inactivity; the first request takes ~30–50 seconds. GitHub Actions workflows use `--retry 3 --retry-delay 15 --max-time 90` to handle cold starts.
 - **GitHub Actions Cron Jitter:** GitHub Actions may delay scheduled triggers by several minutes during peak UTC hours; all jobs are idempotent and safe to re-run manually via `workflow_dispatch`.
-- **Upstox Token Expiry:** Upstox tokens expire daily; update `UPSTOX_ACCESS_TOKEN` in Render Environment Variables when needed.
+- **Upstox Token Expiry:** Upstox tokens expire daily; update `UPSTOX_ANALYTICS_TOKEN` in Render Environment Variables when needed.

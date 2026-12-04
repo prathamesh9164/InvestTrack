@@ -68,7 +68,7 @@ def sync_indian_stocks(celery_task_id: str = "") -> MarketDataSyncLog:
     provider = UpstoxProvider()
     if not provider.is_configured():
         log.status = MarketDataSyncLog.Status.NOT_CONFIGURED
-        log.error_summary = "UPSTOX_ACCESS_TOKEN is not configured."
+        log.error_summary = "UPSTOX_ANALYTICS_TOKEN is not configured."
         log.completed_at = timezone.now()
         log.save()
         return log

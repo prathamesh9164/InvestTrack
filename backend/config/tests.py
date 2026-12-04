@@ -18,7 +18,7 @@ from transactions.services import create_transaction
 @override_settings(
     APP_ACCESS_SECRET="super-secret-passcode",
     CRON_SECRET="cron-secret-value",
-    UPSTOX_ACCESS_TOKEN="",
+    UPSTOX_ANALYTICS_TOKEN="",
 )
 class SecurityCronAndCommandsTests(TestCase):
     def setUp(self):

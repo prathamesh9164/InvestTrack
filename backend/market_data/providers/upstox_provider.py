@@ -15,11 +15,11 @@ class UpstoxProvider(BaseProviderClient):
     base_url = "https://api.upstox.com"
 
     def _auth_headers(self) -> dict[str, str]:
-        token = getattr(settings, "UPSTOX_ACCESS_TOKEN", "")
+        token = getattr(settings, "UPSTOX_ANALYTICS_TOKEN", "")
         if not token:
             raise ProviderError(
                 "NOT_CONFIGURED",
-                "UPSTOX_ACCESS_TOKEN is not configured in backend environment.",
+                "UPSTOX_ANALYTICS_TOKEN is not configured in backend environment.",
             )
         return {
             "Accept": "application/json",
@@ -27,7 +27,7 @@ class UpstoxProvider(BaseProviderClient):
         }
 
     def is_configured(self) -> bool:
-        return bool(getattr(settings, "UPSTOX_ACCESS_TOKEN", ""))
+        return bool(getattr(settings, "UPSTOX_ANALYTICS_TOKEN", ""))
 
     def get_quotes(self, instrument_keys: list[str]) -> list[NormalizedPrice]:
         if not instrument_keys:

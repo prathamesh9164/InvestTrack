@@ -22,5 +22,5 @@ InvestTrack uses a **server-side `HttpOnly` session** combined with a **same-ori
 
 ## 4. Credential Hygiene
 
-- All secrets (`DATABASE_URL`, `DJANGO_SECRET_KEY`, `APP_ACCESS_SECRET`, `CRON_SECRET`, `UPSTOX_ACCESS_TOKEN`, `MASSIVE_API_KEY`) live exclusively in backend environment variables and GitHub Actions secrets.
+- All secrets (`DATABASE_URL`, `DJANGO_SECRET_KEY`, `APP_ACCESS_SECRET`, `CRON_SECRET`, `UPSTOX_ANALYTICS_TOKEN`, `MASSIVE_API_KEY`) live exclusively in backend environment variables and GitHub Actions secrets.
 - If any secret is ever accidentally committed to Git, rotate it immediately in the provider console and update Render/GitHub Secrets.

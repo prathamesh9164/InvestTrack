@@ -34,7 +34,7 @@ Target monthly hosting cost: **₹0** (Vercel Hobby + Render Free Web Service + 
    - `CSRF_TRUSTED_ORIGINS=https://<your-app>.vercel.app`
    - `APP_ACCESS_SECRET=<strong personal passcode>`
    - `CRON_SECRET=<long random cron secret>`
-   - `UPSTOX_ACCESS_TOKEN=<optional>`
+   - `UPSTOX_ANALYTICS_TOKEN=<optional>`
    - `MASSIVE_API_KEY=<optional>`
    - `DJANGO_TIME_ZONE=Asia/Kolkata`
 
@@ -46,7 +46,7 @@ Target monthly hosting cost: **₹0** (Vercel Hobby + Render Free Web Service + 
    - `BACKEND_API_URL=https://<your-service>.onrender.com/api` *(server-only, used by `/api/proxy`)*
    - `NEXT_PUBLIC_API_BASE_URL=/api/proxy`
    - `NEXT_PUBLIC_APP_NAME=InvestTrack`
-5. Do **not** set `UPSTOX_ACCESS_TOKEN`, `MASSIVE_API_KEY`, `APP_ACCESS_SECRET`, or `CRON_SECRET` in Vercel.
+5. Do **not** set `UPSTOX_ANALYTICS_TOKEN`, `MASSIVE_API_KEY`, `APP_ACCESS_SECRET`, or `CRON_SECRET` in Vercel.
 
 ### D. GitHub Actions Scheduled Jobs
 In GitHub Repository **Settings → Secrets and variables → Actions**, add:
