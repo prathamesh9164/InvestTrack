@@ -4,10 +4,19 @@ const BACKEND_API_URL = (
   process.env.BACKEND_API_URL ??
   process.env.NEXT_PUBLIC_API_BASE_URL ??
   "http://127.0.0.1:8000/api"
-).replace(/\/$/, "");
+).replace(/\/+$/, "");
 
 function stripCookieDomain(cookieHeader: string): string {
   return cookieHeader.replace(/;\s*Domain=[^;]+/gi, "");
+}
+
+function buildTargetUrl(pathSegments: string[], search: string): string {
+  const joinedPath = pathSegments
+    .map((segment) => segment.replace(/^\/+|\/+$/g, ""))
+    .filter(Boolean)
+    .join("/");
+  const normalizedPath = joinedPath ? `${joinedPath}/` : "";
+  return `${BACKEND_API_URL}/${normalizedPath}${search}`;
 }
 
 async function handleProxy(
@@ -15,20 +24,29 @@ async function handleProxy(
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
   const { path } = await context.params;
-  const joinedPath = path.join("/");
-  const trailingSlash = request.nextUrl.pathname.endsWith("/") ? "/" : "";
-  const query = request.nextUrl.search;
-  const targetUrl = `${BACKEND_API_URL}/${joinedPath}${trailingSlash}${query}`;
+  const targetUrl = buildTargetUrl(path, request.nextUrl.search);
 
   const forwardHeaders = new Headers();
-  const contentType = request.headers.get("content-type");
-  if (contentType) forwardHeaders.set("content-type", contentType);
+  const passthroughHeaders = [
+    "accept",
+    "content-type",
+    "cookie",
+    "x-csrftoken",
+    "x-api-key",
+    "referer",
+  ] as const;
 
-  const cookie = request.headers.get("cookie");
-  if (cookie) forwardHeaders.set("cookie", cookie);
+  for (const headerName of passthroughHeaders) {
+    const value = request.headers.get(headerName);
+    if (value) {
+      forwardHeaders.set(headerName, value);
+    }
+  }
 
-  const csrfToken = request.headers.get("x-csrftoken");
-  if (csrfToken) forwardHeaders.set("x-csrftoken", csrfToken);
+  const origin = request.headers.get("origin") ?? request.nextUrl.origin;
+  if (origin) {
+    forwardHeaders.set("origin", origin);
+  }
 
   const init: RequestInit = {
     method: request.method,
@@ -36,7 +54,7 @@ async function handleProxy(
     redirect: "manual",
   };
 
-  if (!["GET", "HEAD"].includes(request.method)) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
     const bodyBytes = await request.arrayBuffer();
     if (bodyBytes.byteLength > 0) {
       init.body = bodyBytes;
@@ -54,19 +72,20 @@ async function handleProxy(
   }
 
   const responseHeaders = new Headers();
-  const upstreamType = upstream.headers.get("content-type");
-  if (upstreamType) responseHeaders.set("content-type", upstreamType);
-
-  const disposition = upstream.headers.get("content-disposition");
-  if (disposition) responseHeaders.set("content-disposition", disposition);
+  for (const headerName of ["content-type", "content-disposition", "location"] as const) {
+    const value = upstream.headers.get(headerName);
+    if (value) {
+      responseHeaders.set(headerName, value);
+    }
+  }
 
   const setCookies = upstream.headers.getSetCookie?.() ?? [];
   for (const sc of setCookies) {
     responseHeaders.append("set-cookie", stripCookieDomain(sc));
   }
 
-  if (upstream.status === 204) {
-    return new NextResponse(null, { status: 204, headers: responseHeaders });
+  if (upstream.status === 204 || upstream.status === 304) {
+    return new NextResponse(null, { status: upstream.status, headers: responseHeaders });
   }
 
   const data = await upstream.arrayBuffer();
@@ -81,3 +100,4 @@ export const POST = handleProxy;
 export const PUT = handleProxy;
 export const PATCH = handleProxy;
 export const DELETE = handleProxy;
+export const OPTIONS = handleProxy;
