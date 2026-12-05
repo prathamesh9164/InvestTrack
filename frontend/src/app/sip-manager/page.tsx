@@ -84,12 +84,17 @@ export default function SipManagerPage() {
             Manage Systematic Investment Plans, scheduled installments, and executions.
           </p>
         </div>
-        <Link href="/sip-manager/add">
-          <Button>
-            <Plus className="mr-2 h-4 w-4" />
-            Create SIP Plan
-          </Button>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/mutual-funds/statement-import">
+            <Button variant="outline">Import AMC Statement</Button>
+          </Link>
+          <Link href="/sip-manager/add">
+            <Button>
+              <Plus className="mr-2 h-4 w-4" />
+              Create SIP Plan
+            </Button>
+          </Link>
+        </div>
       </header>
 
       {/* Summary Cards */}

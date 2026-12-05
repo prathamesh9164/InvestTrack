@@ -2,6 +2,7 @@ import io
 from datetime import date
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from openpyxl import load_workbook
 from pypdf import PdfReader
@@ -19,6 +20,7 @@ from transactions.services import create_transaction
 @override_settings(INVESTTRACK_API_KEY="test-secret-key")
 class ReportsAndExportsTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
         self.client.credentials(HTTP_X_API_KEY="test-secret-key")
 
@@ -225,3 +227,50 @@ class ReportsAndExportsTests(TestCase):
             anon.post("/api/reports/export/pdf/", {"report_type": "holdings"}, format="json").status_code,
             status.HTTP_403_FORBIDDEN,
         )
+
+    def test_spreadsheet_formula_injection_protection_in_csv_and_xlsx(self):
+        from reports.services.csv_export_service import sanitize_spreadsheet_cell
+
+        # Legitimate negative numeric strings remain untouched
+        self.assertEqual(sanitize_spreadsheet_cell("-150.25"), "-150.25")
+        self.assertEqual(sanitize_spreadsheet_cell(Decimal("-150.25")), Decimal("-150.25"))
+        # Dangerous formula prefixes are neutralized
+        for payload in ("=CMD|'/C calc'!A0", "+1+1", "-@SUM(A1:A2)", "@HYPERLINK(\"http://evil\")", "\t=1", "\r+1"):
+            sanitized = sanitize_spreadsheet_cell(payload)
+            self.assertTrue(sanitized.startswith("'"), f"Failed to escape {payload!r}")
+
+        # Create a transaction with malicious imported notes
+        create_transaction(
+            {
+                "asset": self.tcs,
+                "transaction_type": "BUY",
+                "transaction_date": date(2026, 2, 1),
+                "quantity": Decimal("5.000000"),
+                "unit_price": Decimal("3500.000000"),
+                "currency": "INR",
+                "exchange_rate_to_inr": Decimal("1.000000"),
+                "notes": "=HYPERLINK(\"http://evil.example\",\"Click\") | Ref: +BADREF",
+                "source": "IMPORT",
+            }
+        )
+
+        csv_res = self.client.post(
+            "/api/reports/export/csv/",
+            {"report_type": "transactions"},
+            format="json",
+        )
+        self.assertEqual(csv_res.status_code, status.HTTP_200_OK)
+        csv_text = csv_res.content.decode("utf-8")
+        self.assertIn("'=HYPERLINK(", csv_text)
+
+        xlsx_res = self.client.post("/api/reports/export/excel/", {}, format="json")
+        self.assertEqual(xlsx_res.status_code, status.HTTP_200_OK)
+        wb = load_workbook(io.BytesIO(xlsx_res.content))
+        ws = wb["Transactions"]
+        notes_col = [c.value for c in ws[1]].index("Notes") + 1
+        found_escaped = any(
+            str(ws.cell(row=r, column=notes_col).value).startswith("'=HYPERLINK(")
+            for r in range(2, ws.max_row + 1)
+        )
+        self.assertTrue(found_escaped)
+        wb.close()

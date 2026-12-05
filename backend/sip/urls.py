@@ -10,6 +10,8 @@ from .views import (
     SIPPlanListCreateView,
     SIPPlanPauseView,
     SIPPlanResumeView,
+    SIPReconcileConfirmView,
+    SIPReconcilePreviewView,
 )
 
 urlpatterns = [
@@ -23,4 +25,6 @@ urlpatterns = [
     path("<uuid:pk>/cancel/", SIPPlanCancelView.as_view(), name="sip-cancel"),
     path("<uuid:pk>/generate-installments/", SIPPlanGenerateInstallmentsView.as_view(), name="sip-generate"),
     path("<uuid:pk>/installments/", SIPInstallmentsListView.as_view(), name="sip-installments"),
+    path("<uuid:pk>/reconcile/preview/", SIPReconcilePreviewView.as_view(), name="sip-reconcile-preview"),
+    path("<uuid:pk>/reconcile/confirm/", SIPReconcileConfirmView.as_view(), name="sip-reconcile-confirm"),
 ]

@@ -166,6 +166,7 @@ def create_transaction(validated_data: dict[str, Any]) -> Transaction:
         "currency": validated_data.get("currency", asset.currency),
         "exchange_rate_to_inr": validated_data.get("exchange_rate_to_inr", Decimal("1.000000")),
         "notes": validated_data.get("notes", ""),
+        "external_reference": (validated_data.get("external_reference") or "").strip()[:100],
         "source": validated_data.get("source", Transaction.Source.MANUAL),
         "import_batch": validated_data.get("import_batch"),
     }

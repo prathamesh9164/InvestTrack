@@ -2,6 +2,7 @@ import io
 from datetime import date
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from openpyxl import Workbook
@@ -15,6 +16,7 @@ from transactions.models import ImportBatch, Transaction, TransactionAudit
 @override_settings(INVESTTRACK_API_KEY="test-secret-key")
 class TransactionManagementTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
         self.client.credentials(HTTP_X_API_KEY="test-secret-key")
         self.tcs = Asset.objects.create(

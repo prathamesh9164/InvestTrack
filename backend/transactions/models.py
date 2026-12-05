@@ -10,6 +10,7 @@ class ImportBatch(models.Model):
     class ImportType(models.TextChoices):
         CSV = "CSV", "CSV"
         EXCEL = "EXCEL", "Excel"
+        PDF = "PDF", "PDF"
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
@@ -106,6 +107,7 @@ class Transaction(models.Model):
         default=Decimal("1.000000"),
     )
     notes = models.TextField(blank=True, default="")
+    external_reference = models.CharField(max_length=100, blank=True, default="", db_index=True)
     source = models.CharField(
         max_length=16,
         choices=Source.choices,

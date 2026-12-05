@@ -1,5 +1,12 @@
 import { apiRequest } from "@/services/apiClient";
-import type { CreateSIPPayload, SIPInstallment, SIPPlan } from "@/types/mutualFund";
+import type {
+  CreateSIPPayload,
+  ReconcileConfirmItem,
+  ReconcileConfirmResponse,
+  ReconciliationPreviewResponse,
+  SIPInstallment,
+  SIPPlan,
+} from "@/types/mutualFund";
 
 export const sipService = {
   list: (statusFilter?: string) => {
@@ -56,5 +63,16 @@ export const sipService = {
     apiRequest<SIPInstallment>(`/sips/installments/${installmentId}/fail/`, {
       method: "POST",
       body: JSON.stringify({ notes }),
+    }),
+
+  previewReconciliation: (id: string, fetchNav = true) =>
+    apiRequest<ReconciliationPreviewResponse>(
+      `/sips/${id}/reconcile/preview/?fetch_nav=${fetchNav ? "true" : "false"}`
+    ),
+
+  confirmReconciliation: (id: string, items: ReconcileConfirmItem[]) =>
+    apiRequest<ReconcileConfirmResponse>(`/sips/${id}/reconcile/confirm/`, {
+      method: "POST",
+      body: JSON.stringify({ items }),
     }),
 };

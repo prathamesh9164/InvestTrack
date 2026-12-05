@@ -16,6 +16,7 @@ from .serializers import (
     MutualFundSchemeCreateSerializer,
     MutualFundSchemeUpdateSerializer,
     NAVEntrySerializer,
+    StatementImportConfirmSerializer,
 )
 from .services import (
     add_nav_entry,
@@ -26,6 +27,11 @@ from .services import (
     record_lump_sum_purchase,
     record_redemption,
     update_mutual_fund_scheme,
+)
+from .statement_import_service import (
+    MAX_STATEMENT_BYTES,
+    confirm_amc_statement_import,
+    preview_amc_statement,
 )
 
 
@@ -193,3 +199,57 @@ class MutualFundNAVImportConfirmView(APIView):
         if not isinstance(rows, list):
             raise ValidationError({"rows": "Expected a list of validated NAV rows."})
         return Response(confirm_nav_csv(rows), status=status.HTTP_201_CREATED)
+
+
+class MutualFundStatementPreviewView(APIView):
+    """POST /api/mutual-funds/statement/preview/"""
+
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        import json
+
+        uploaded = request.FILES.get("file")
+        if not uploaded:
+            raise ValidationError({"file": "Please upload an AMC statement (.xlsx, .csv, or .pdf)."})
+        if uploaded.size is not None and uploaded.size > MAX_STATEMENT_BYTES:
+            raise ValidationError(
+                {"file": "Uploaded statement exceeds the maximum allowed size of 10 MB."}
+            )
+
+        raw_mapping = request.data.get("column_mapping")
+        column_mapping = None
+        if raw_mapping:
+            if isinstance(raw_mapping, str):
+                try:
+                    column_mapping = json.loads(raw_mapping)
+                except json.JSONDecodeError as exc:
+                    raise ValidationError({"column_mapping": "Invalid JSON mapping."}) from exc
+            elif isinstance(raw_mapping, dict):
+                column_mapping = raw_mapping
+
+        raw_bytes = uploaded.read()
+        result = preview_amc_statement(
+            filename=uploaded.name,
+            raw_bytes=raw_bytes,
+            column_mapping=column_mapping,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class MutualFundStatementConfirmView(APIView):
+    """POST /api/mutual-funds/statement/confirm/"""
+
+    parser_classes = [JSONParser]
+
+    def post(self, request):
+        serializer = StatementImportConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        result = confirm_amc_statement_import(
+            filename=data["filename"],
+            file_type=data["file_type"],
+            file_hash=data["file_hash"],
+            items=data["items"],
+        )
+        return Response(result, status=status.HTTP_201_CREATED)

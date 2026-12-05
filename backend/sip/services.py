@@ -155,6 +155,7 @@ def execute_installment(
     nav: Decimal,
     units_allotted: Decimal | None = None,
     notes: str = "",
+    external_reference: str = "",
 ) -> SIPInstallment:
     """
     Atomically execute a SCHEDULED SIP installment:
@@ -199,6 +200,7 @@ def execute_installment(
             "currency": plan.currency,
             "exchange_rate_to_inr": Decimal("1.000000"),
             "notes": notes.strip() or f"SIP Installment ({locked.due_date.isoformat()})",
+            "external_reference": external_reference,
             "source": Transaction.Source.SIP,
         }
     )

@@ -4,6 +4,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
+from .csv_export_service import sanitize_spreadsheet_cell
 from .report_data_service import ReportFilters, build_full_report_bundle
 
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -24,7 +25,7 @@ def _style_sheet(ws, headers: list[str], rows: list[list], money_cols: set[int] 
         cell.fill = HEADER_FILL
 
     for row in rows:
-        ws.append(row)
+        ws.append([sanitize_spreadsheet_cell(cell) for cell in row])
 
     money_cols = money_cols or set()
     qty_cols = qty_cols or set()

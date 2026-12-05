@@ -131,6 +131,12 @@ export default function MutualFundsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/mutual-funds/statement-import">
+            <Button variant="outline">
+              <Upload className="mr-2 h-4 w-4" />
+              Import AMC Statement
+            </Button>
+          </Link>
           <Button variant="outline" onClick={() => setShowNavImport(true)}>
             <Upload className="mr-2 h-4 w-4" />
             Import NAV CSV

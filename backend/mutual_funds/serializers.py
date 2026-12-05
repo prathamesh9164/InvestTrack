@@ -69,3 +69,30 @@ class NAVEntrySerializer(serializers.ModelSerializer):
         model = MarketPrice
         fields = ["id", "nav_date", "nav", "currency", "source", "fetched_at"]
         read_only_fields = ["id", "currency", "fetched_at"]
+
+
+class StatementImportRowConfirmSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["IMPORT", "SKIP"], default="IMPORT")
+    scheme_id = serializers.UUIDField(required=False, allow_null=True)
+    transaction_date = serializers.DateField(required=False, allow_null=True)
+    transaction_type = serializers.ChoiceField(choices=["BUY", "SELL"], default="BUY")
+    investment_amount = serializers.DecimalField(
+        max_digits=16, decimal_places=2, required=False, allow_null=True
+    )
+    units_allotted = serializers.DecimalField(
+        max_digits=20, decimal_places=6, required=False, allow_null=True
+    )
+    effective_nav = serializers.DecimalField(
+        max_digits=20, decimal_places=6, required=False, allow_null=True
+    )
+    nav_source = serializers.CharField(max_length=50, required=False, default="CALCULATED_FROM_UNITS")
+    folio_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    reference_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    matched_installment_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class StatementImportConfirmSerializer(serializers.Serializer):
+    filename = serializers.CharField(max_length=255, required=False, default="amc_statement")
+    file_type = serializers.ChoiceField(choices=["CSV", "EXCEL", "PDF"], required=False, default="CSV")
+    file_hash = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    items = StatementImportRowConfirmSerializer(many=True)

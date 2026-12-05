@@ -211,21 +211,31 @@ def add_nav_entry(
     nav_value: Decimal,
     source: str = "MANUAL",
 ) -> MarketPrice:
-    """Insert a unique NAV record for (scheme, nav_date) into MarketPrice."""
+    """Insert a unique NAV record for (scheme, nav_date, source) into MarketPrice."""
     if nav_value <= Decimal("0"):
         raise ValidationError({"nav": "NAV value must be greater than zero."})
 
-    if MarketPrice.objects.filter(asset=scheme.asset, price_date=nav_date).exists():
+    clean_source = (source or "MANUAL").strip().upper()
+    if MarketPrice.objects.filter(
+        asset=scheme.asset, price_date=nav_date, data_source=clean_source
+    ).exists():
         raise ValidationError(
-            {"nav_date": f"NAV for {scheme.scheme_code} on {nav_date.isoformat()} already exists."}
+            {
+                "nav_date": (
+                    f"NAV for {scheme.scheme_code} on {nav_date.isoformat()} "
+                    f"from {clean_source} already exists."
+                )
+            }
         )
 
     return MarketPrice.objects.create(
         asset=scheme.asset,
         price_date=nav_date,
         price=nav_value,
-        currency=MarketPrice.Currency.INR,
-        data_source=(source or "MANUAL").strip().upper(),
+        currency=scheme.asset.currency,
+        data_source=clean_source,
+        data_type=MarketPrice.DataType.END_OF_DAY,
+        data_status=MarketPrice.DataStatus.VALID,
     )
 
 

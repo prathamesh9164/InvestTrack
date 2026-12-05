@@ -14,16 +14,28 @@ from .pnl_calculator import evaluate_holding_valuation
 
 
 def _load_latest_prices_map(asset_ids: list[UUID]) -> dict[UUID, MarketPrice]:
-    """Fetch the latest MarketPrice per asset in a single query (no N+1)."""
+    """Fetch the latest valid (>0) MarketPrice per asset, preferring MANUAL > MFAPI > CALCULATED_FROM_UNITS."""
     if not asset_ids:
         return {}
-    prices = MarketPrice.objects.filter(asset_id__in=asset_ids).order_by(
-        "asset_id", "-price_date", "-fetched_at"
-    )
+    prices = MarketPrice.objects.filter(
+        asset_id__in=asset_ids,
+        data_status=MarketPrice.DataStatus.VALID,
+        price__gt=Decimal("0"),
+    ).order_by("asset_id", "-price_date", "-fetched_at")
+    priority = {
+        "MANUAL": 0,
+        "MFAPI": 1,
+        "STATEMENT_NAV": 2,
+        "CALCULATED_FROM_UNITS": 3,
+    }
     latest_map: dict[UUID, MarketPrice] = {}
     for price_obj in prices:
-        if price_obj.asset_id not in latest_map:
+        existing = latest_map.get(price_obj.asset_id)
+        if existing is None:
             latest_map[price_obj.asset_id] = price_obj
+        elif price_obj.price_date == existing.price_date:
+            if priority.get(price_obj.data_source, 4) < priority.get(existing.data_source, 4):
+                latest_map[price_obj.asset_id] = price_obj
     return latest_map
 
 

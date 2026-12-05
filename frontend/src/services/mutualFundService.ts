@@ -5,6 +5,9 @@ import type {
   NAVEntry,
   NAVImportPreviewResponse,
   NAVImportPreviewRow,
+  StatementConfirmItem,
+  StatementConfirmResponse,
+  StatementPreviewResponse,
 } from "@/types/mutualFund";
 import type { Transaction } from "@/types/transaction";
 
@@ -87,4 +90,27 @@ export const mutualFundService = {
         body: JSON.stringify({ rows }),
       }
     ),
+
+  previewStatement: (file: File, columnMapping?: Record<string, string>) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (columnMapping && Object.keys(columnMapping).length > 0) {
+      formData.append("column_mapping", JSON.stringify(columnMapping));
+    }
+    return apiRequest<StatementPreviewResponse>("/mutual-funds/statement/preview/", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  confirmStatement: (payload: {
+    filename: string;
+    file_type: "CSV" | "EXCEL" | "PDF";
+    file_hash: string;
+    items: StatementConfirmItem[];
+  }) =>
+    apiRequest<StatementConfirmResponse>("/mutual-funds/statement/confirm/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

@@ -6,9 +6,14 @@ from rest_framework.views import APIView
 
 from mutual_funds.models import MutualFundScheme
 from .models import SIPInstallment, SIPPlan
+from .reconciliation_service import (
+    confirm_historical_reconciliation,
+    preview_historical_reconciliation,
+)
 from .serializers import (
     ExecuteInstallmentSerializer,
     InstallmentNoteSerializer,
+    ReconcileConfirmSerializer,
     SIPInstallmentSerializer,
     SIPPlanCreateSerializer,
     SIPPlanSerializer,
@@ -177,3 +182,28 @@ class SIPInstallmentFailView(APIView):
         serializer.is_valid(raise_exception=True)
         updated = fail_installment(installment, notes=serializer.validated_data.get("notes", ""))
         return Response(SIPInstallmentSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class SIPReconcilePreviewView(APIView):
+    """GET /api/sips/{id}/reconcile/preview/?fetch_nav=true|false"""
+
+    def get(self, request, pk):
+        plan = get_object_or_404(SIPPlan.objects.select_related("asset"), pk=pk)
+        fetch_nav = request.query_params.get("fetch_nav", "true").lower() not in (
+            "false",
+            "0",
+            "no",
+        )
+        data = preview_historical_reconciliation(plan, fetch_remote_nav=fetch_nav)
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class SIPReconcileConfirmView(APIView):
+    """POST /api/sips/{id}/reconcile/confirm/"""
+
+    def post(self, request, pk):
+        plan = get_object_or_404(SIPPlan.objects.select_related("asset"), pk=pk)
+        serializer = ReconcileConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = confirm_historical_reconciliation(plan, serializer.validated_data["items"])
+        return Response(result, status=status.HTTP_200_OK)

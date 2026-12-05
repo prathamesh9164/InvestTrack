@@ -1,5 +1,8 @@
 import csv
 import io
+import re
+from decimal import Decimal
+from typing import Any
 from django.utils import timezone
 
 from .report_data_service import (
@@ -12,6 +15,27 @@ from .report_data_service import (
     build_sips_report,
     build_transactions_report,
 )
+
+
+_NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_spreadsheet_cell(value: Any) -> Any:
+    """
+    Neutralize spreadsheet formula injection on untrusted text cells
+    while preserving legitimate numeric values (int, float, Decimal, or numeric strings).
+    """
+    if value is None or isinstance(value, (bool, int, float, Decimal)):
+        return value
+    text = str(value)
+    if text and text[0] in _FORMULA_PREFIXES and not _NUMERIC_RE.match(text):
+        return "'" + text
+    return value
+
+
+def _write_sanitized_row(writer, row_values: list[Any]) -> None:
+    writer.writerow([sanitize_spreadsheet_cell(v) for v in row_values])
 
 
 def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, str]:
@@ -48,7 +72,7 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h, "") for h in headers])
+            _write_sanitized_row(writer, [row.get(h, "") for h in headers])
         return f"investtrack_transactions_{today_str}.csv", buf.getvalue()
 
     if report_type == "holdings":
@@ -72,7 +96,9 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h) if row.get(h) is not None else "Unavailable" for h in headers])
+            _write_sanitized_row(
+                writer, [row.get(h) if row.get(h) is not None else "Unavailable" for h in headers]
+            )
         return f"investtrack_holdings_{today_str}.csv", buf.getvalue()
 
     if report_type == "realized_pnl":
@@ -92,7 +118,7 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h, "") for h in headers])
+            _write_sanitized_row(writer, [row.get(h, "") for h in headers])
         return f"investtrack_realized_pnl_{today_str}.csv", buf.getvalue()
 
     if report_type == "mutual_funds":
@@ -115,7 +141,9 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h) if row.get(h) is not None else "" for h in headers])
+            _write_sanitized_row(
+                writer, [row.get(h) if row.get(h) is not None else "" for h in headers]
+            )
         return f"investtrack_mutual_funds_{today_str}.csv", buf.getvalue()
 
     if report_type == "sips":
@@ -138,7 +166,9 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h) if row.get(h) is not None else "" for h in headers])
+            _write_sanitized_row(
+                writer, [row.get(h) if row.get(h) is not None else "" for h in headers]
+            )
         return f"investtrack_sips_{today_str}.csv", buf.getvalue()
 
     if report_type == "performance":
@@ -154,7 +184,9 @@ def export_report_csv(report_type: str, filters: ReportFilters) -> tuple[str, st
         ]
         writer.writerow(headers)
         for row in data["rows"]:
-            writer.writerow([row.get(h) if row.get(h) is not None else "" for h in headers])
+            _write_sanitized_row(
+                writer, [row.get(h) if row.get(h) is not None else "" for h in headers]
+            )
         return f"investtrack_performance_{today_str}.csv", buf.getvalue()
 
     # portfolio_summary
