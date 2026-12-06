@@ -250,3 +250,10 @@ class ReconcileConfirmSerializer(serializers.Serializer):
                 )
             seen_ids.add(inst_id)
         return items
+
+
+class ExtendScheduleSerializer(serializers.Serializer):
+    additional_months = serializers.IntegerField(
+        min_value=1, max_value=60, required=False, default=12
+    )
+    new_end_date = serializers.DateField(required=False, allow_null=True, default=None)

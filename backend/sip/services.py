@@ -110,6 +110,129 @@ def generate_installments_for_plan(
 
 
 @db_transaction.atomic
+def extend_sip_schedule(
+    plan: SIPPlan,
+    *,
+    additional_months: int = 12,
+    new_end_date: date | None = None,
+) -> dict[str, object]:
+    """
+    Explicitly extend an ACTIVE SIPPlan schedule beyond its latest existing installment.
+    Never modifies or duplicates EXECUTED, SKIPPED, FAILED, or existing SCHEDULED records.
+    """
+    locked_plan = SIPPlan.objects.select_for_update().get(pk=plan.pk)
+    if locked_plan.status != SIPPlan.Status.ACTIVE:
+        raise ValidationError(
+            {
+                "status": (
+                    f"Cannot extend schedule for {locked_plan.status} SIP plan. "
+                    "Only ACTIVE plans can be extended."
+                )
+            }
+        )
+    if locked_plan.frequency != SIPPlan.Frequency.MONTHLY:
+        raise ValidationError({"frequency": "Only MONTHLY SIP frequency is supported currently."})
+    if additional_months < 1 or additional_months > 60:
+        raise ValidationError(
+            {"additional_months": "Additional months must be between 1 and 60."}
+        )
+
+    latest_inst = locked_plan.installments.order_by("-due_date").first()
+
+    if new_end_date is not None:
+        if new_end_date < locked_plan.start_date:
+            raise ValidationError(
+                {"new_end_date": "New end date cannot be earlier than start date."}
+            )
+        if locked_plan.end_date is not None and new_end_date < locked_plan.end_date:
+            raise ValidationError(
+                {"new_end_date": "New end date cannot be earlier than the current end date."}
+            )
+        if latest_inst is not None and new_end_date < latest_inst.due_date:
+            raise ValidationError(
+                {
+                    "new_end_date": (
+                        "New end date cannot be earlier than the latest existing installment date."
+                    )
+                }
+            )
+        locked_plan.end_date = new_end_date
+        locked_plan.save(update_fields=["end_date", "updated_at"])
+
+    today = timezone.localdate()
+    anchor = max(locked_plan.start_date, today)
+    if latest_inst is not None and latest_inst.due_date > anchor:
+        anchor = latest_inst.due_date
+
+    horizon_limit = _add_months(anchor, additional_months)
+    if locked_plan.end_date and locked_plan.end_date < horizon_limit:
+        horizon_limit = locked_plan.end_date
+
+    existing_dates = set(locked_plan.installments.values_list("due_date", flat=True))
+    existing_count = len(existing_dates)
+    created: list[SIPInstallment] = []
+    restriction_reason: str | None = None
+
+    loop_start = latest_inst.due_date if latest_inst is not None else locked_plan.start_date
+    year = loop_start.year
+    month = loop_start.month
+
+    while True:
+        due = compute_monthly_due_date(year, month, locked_plan.installment_day)
+        if due > horizon_limit:
+            break
+
+        if due >= locked_plan.start_date and due not in existing_dates:
+            if locked_plan.total_planned_installments is not None and (
+                existing_count + len(created) >= locked_plan.total_planned_installments
+            ):
+                restriction_reason = "total_planned_installments"
+                break
+
+            inst = SIPInstallment.objects.create(
+                sip_plan=locked_plan,
+                due_date=due,
+                expected_amount=locked_plan.monthly_amount,
+                status=SIPInstallment.Status.SCHEDULED,
+            )
+            created.append(inst)
+            existing_dates.add(due)
+
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+
+    if not created and restriction_reason is None:
+        if (
+            locked_plan.total_planned_installments is not None
+            and existing_count >= locked_plan.total_planned_installments
+        ):
+            restriction_reason = "total_planned_installments"
+        elif locked_plan.end_date is not None and locked_plan.end_date <= horizon_limit:
+            restriction_reason = "end_date"
+
+    _refresh_plan_next_date_and_completion(locked_plan)
+    new_latest = locked_plan.installments.order_by("-due_date").first()
+
+    return {
+        "generated_count": len(created),
+        "generated_dates": [inst.due_date.isoformat() for inst in created],
+        "installments": created,
+        "last_installment_date": new_latest.due_date.isoformat() if new_latest else None,
+        "end_date": locked_plan.end_date.isoformat() if locked_plan.end_date else None,
+        "next_installment_date": (
+            locked_plan.next_installment_date.isoformat()
+            if locked_plan.next_installment_date
+            else None
+        ),
+        "total_installments": locked_plan.installments.count(),
+        "restriction_reason": restriction_reason,
+    }
+
+
+@db_transaction.atomic
 def create_sip_plan(
     *,
     scheme: MutualFundScheme,

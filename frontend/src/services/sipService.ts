@@ -26,14 +26,23 @@ export const sipService = {
   resume: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/resume/`, { method: "POST" }),
   cancel: (id: string) => apiRequest<SIPPlan>(`/sips/${id}/cancel/`, { method: "POST" }),
 
-  generateInstallments: (id: string, horizonMonths = 12) =>
-    apiRequest<{ generated_count: number; installments: SIPInstallment[] }>(
-      `/sips/${id}/generate-installments/`,
-      {
-        method: "POST",
-        body: JSON.stringify({ horizon_months: horizonMonths }),
-      }
-    ),
+  generateInstallments: (
+    id: string,
+    payload: { additional_months: number; new_end_date?: string | null }
+  ) =>
+    apiRequest<{
+      generated_count: number;
+      generated_dates: string[];
+      installments: SIPInstallment[];
+      last_installment_date: string | null;
+      end_date: string | null;
+      next_installment_date: string | null;
+      total_installments: number;
+      restriction_reason: "end_date" | "total_planned_installments" | null;
+    }>(`/sips/${id}/generate-installments/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getInstallments: (id: string) =>
     apiRequest<{ results: SIPInstallment[] }>(`/sips/${id}/installments/`),

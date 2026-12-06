@@ -12,6 +12,7 @@ from .reconciliation_service import (
 )
 from .serializers import (
     ExecuteInstallmentSerializer,
+    ExtendScheduleSerializer,
     InstallmentNoteSerializer,
     ReconcileConfirmSerializer,
     SIPInstallmentSerializer,
@@ -23,6 +24,7 @@ from .services import (
     cancel_sip_plan,
     create_sip_plan,
     execute_installment,
+    extend_sip_schedule,
     fail_installment,
     generate_installments_for_plan,
     pause_sip_plan,
@@ -128,12 +130,26 @@ class SIPPlanGenerateInstallmentsView(APIView):
 
     def post(self, request, pk):
         plan = get_object_or_404(SIPPlan, pk=pk)
-        horizon = int(request.data.get("horizon_months", 12))
-        created = generate_installments_for_plan(plan, horizon_months=horizon)
+        payload = dict(request.data)
+        if "additional_months" not in payload and "horizon_months" in payload:
+            payload["additional_months"] = payload["horizon_months"]
+        serializer = ExtendScheduleSerializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        result = extend_sip_schedule(
+            plan,
+            additional_months=serializer.validated_data["additional_months"],
+            new_end_date=serializer.validated_data.get("new_end_date"),
+        )
         return Response(
             {
-                "generated_count": len(created),
-                "installments": SIPInstallmentSerializer(created, many=True).data,
+                "generated_count": result["generated_count"],
+                "generated_dates": result["generated_dates"],
+                "installments": SIPInstallmentSerializer(result["installments"], many=True).data,
+                "last_installment_date": result["last_installment_date"],
+                "end_date": result["end_date"],
+                "next_installment_date": result["next_installment_date"],
+                "total_installments": result["total_installments"],
+                "restriction_reason": result["restriction_reason"],
             },
             status=status.HTTP_200_OK,
         )

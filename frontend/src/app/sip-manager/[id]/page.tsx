@@ -68,6 +68,12 @@ export default function SipDetailPage() {
   const [loadingReconcile, setLoadingReconcile] = useState(false);
   const [showReconcileConfirm, setShowReconcileConfirm] = useState(false);
 
+  // Extend Schedule modal state
+  const [showExtendModal, setShowExtendModal] = useState(false);
+  const [extendMonths, setExtendMonths] = useState("12");
+  const [extendEndDate, setExtendEndDate] = useState("");
+  const [extendError, setExtendError] = useState<string | null>(null);
+
   const loadAll = useCallback(() => {
     setRefreshTick((t) => t + 1);
   }, []);
@@ -111,15 +117,48 @@ export default function SipDetailPage() {
     }
   };
 
-  const handleGenerateMore = async () => {
+  const openExtendModal = () => {
     if (!plan) return;
+    setExtendMonths("12");
+    setExtendEndDate(plan.end_date ?? "");
+    setExtendError(null);
+    setShowExtendModal(true);
+  };
+
+  const handleExtendSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!plan) return;
+    const monthsNum = Number(extendMonths);
+    if (!Number.isInteger(monthsNum) || monthsNum < 1 || monthsNum > 60) {
+      setExtendError("Additional months must be a whole number between 1 and 60.");
+      return;
+    }
     setBusy(true);
+    setExtendError(null);
     try {
-      const res = await sipService.generateInstallments(plan.id, 12);
-      showToast(`Generated ${res.generated_count} new installment(s).`);
+      const res = await sipService.generateInstallments(plan.id, {
+        additional_months: monthsNum,
+        new_end_date: extendEndDate.trim() ? extendEndDate.trim() : null,
+      });
+      if (res.generated_count === 0) {
+        const reasonMsg =
+          res.restriction_reason === "total_planned_installments"
+            ? `No new installments generated: SIP reached total planned installments limit (${plan.total_planned_installments}).`
+            : res.restriction_reason === "end_date"
+              ? `No new installments generated: SIP end date (${res.end_date ?? plan.end_date}) restricts further extension.`
+              : "No new installments were generated for the selected period.";
+        showToast(reasonMsg, "error");
+      } else {
+        showToast(
+          `Extended schedule by ${res.generated_count} installment(s) through ${res.last_installment_date ?? "updated horizon"}.`
+        );
+      }
+      setShowExtendModal(false);
       loadAll();
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : "Generation failed.", "error");
+      const msg = err instanceof ApiError ? err.message : "Schedule extension failed.";
+      setExtendError(msg);
+      showToast(msg, "error");
     } finally {
       setBusy(false);
     }
@@ -323,7 +362,7 @@ export default function SipDetailPage() {
           </Button>
           {plan.status === "ACTIVE" && (
             <>
-              <Button variant="outline" size="sm" onClick={handleGenerateMore} disabled={busy}>
+              <Button variant="outline" size="sm" onClick={openExtendModal} disabled={busy}>
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                 Extend Schedule
               </Button>
@@ -831,6 +870,177 @@ export default function SipDetailPage() {
         onConfirm={handleConfirmReconciliation}
         onCancel={() => setShowReconcileConfirm(false)}
       />
+
+      {/* Extend Schedule Dialog */}
+      {showExtendModal && (() => {
+        const lastInstallmentDate =
+          installments.length > 0
+            ? installments[installments.length - 1].due_date
+            : null;
+        const parsedMonths = Number(extendMonths);
+        const validMonths =
+          Number.isInteger(parsedMonths) && parsedMonths >= 1 && parsedMonths <= 60
+            ? parsedMonths
+            : 0;
+
+        const todayIso = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+        }).format(new Date());
+        let baseAnchor = plan.start_date > todayIso ? plan.start_date : todayIso;
+        if (lastInstallmentDate && lastInstallmentDate > baseAnchor) {
+          baseAnchor = lastInstallmentDate;
+        }
+
+        const addMonthsIso = (isoDate: string, monthsToAdd: number): string => {
+          const [y, m, d] = isoDate.split("-").map(Number);
+          const total = y * 12 + (m - 1) + monthsToAdd;
+          const ny = Math.floor(total / 12);
+          const nm = (total % 12) + 1;
+          const lastDay = new Date(ny, nm, 0).getDate();
+          const nd = Math.min(d || plan.installment_day, lastDay);
+          return `${ny}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+        };
+
+        const rawProjected = validMonths > 0 ? addMonthsIso(baseAnchor, validMonths) : baseAnchor;
+        const effectiveEnd = extendEndDate.trim() || plan.end_date || null;
+        const projectedEnd =
+          effectiveEnd && effectiveEnd < rawProjected ? effectiveEnd : rawProjected;
+
+        let expectedAdditional = 0;
+        if (validMonths > 0) {
+          const existingDates = new Set(installments.map((inst) => inst.due_date));
+          const loopStart = lastInstallmentDate ?? plan.start_date;
+          const [ly, lm] = loopStart.split("-").map(Number);
+          let cy = ly;
+          let cm = lm;
+          while (true) {
+            const lastDay = new Date(cy, cm, 0).getDate();
+            const due = `${cy}-${String(cm).padStart(2, "0")}-${String(Math.min(plan.installment_day, lastDay)).padStart(2, "0")}`;
+            if (due > projectedEnd) break;
+            if (due >= plan.start_date && !existingDates.has(due)) {
+              expectedAdditional += 1;
+            }
+            if (cm === 12) {
+              cy += 1;
+              cm = 1;
+            } else {
+              cm += 1;
+            }
+          }
+          if (plan.total_planned_installments !== null) {
+            const remainingCap = Math.max(
+              0,
+              plan.total_planned_installments - plan.total_installments
+            );
+            expectedAdditional = Math.min(expectedAdditional, remainingCap);
+          }
+        }
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <form
+              onSubmit={handleExtendSubmit}
+              className="w-full max-w-md space-y-4 rounded-lg border bg-card p-6 text-sm shadow-xl"
+            >
+              <h2 className="text-lg font-semibold">Extend SIP Schedule</h2>
+
+              <div className="rounded-md border bg-muted/40 p-3 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Current Last Installment:</span>
+                  <span className="font-mono font-medium">{lastInstallmentDate ?? "None"}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Current SIP End Date:</span>
+                  <span className="font-mono font-medium">{plan.end_date ?? "Open-ended"}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Total Planned Installments:</span>
+                  <span className="font-mono font-medium">
+                    {plan.total_planned_installments !== null
+                      ? `${plan.total_installments} / ${plan.total_planned_installments}`
+                      : `${plan.total_installments} (Unlimited)`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs text-muted-foreground">
+                    Additional Months (1–60)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    required
+                    value={extendMonths}
+                    onChange={(e) => setExtendMonths(e.target.value)}
+                    disabled={busy}
+                    className="w-full rounded-md border bg-background px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-muted-foreground">
+                    Update SIP End Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={extendEndDate}
+                    min={plan.end_date ?? plan.start_date}
+                    onChange={(e) => setExtendEndDate(e.target.value)}
+                    disabled={busy}
+                    className="w-full rounded-md border bg-background px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-md border border-blue-200 bg-blue-50/60 p-3 text-xs space-y-1">
+                <p className="font-semibold text-blue-950">Extension Preview</p>
+                <div className="flex justify-between">
+                  <span className="text-blue-900">Current Last Date:</span>
+                  <span className="font-mono">{lastInstallmentDate ?? "None"}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-blue-900">Requested Extension:</span>
+                  <span className="font-mono">{validMonths} month(s)</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-blue-900">Projected Horizon / End Date:</span>
+                  <span className="font-mono">{projectedEnd}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-blue-950">
+                  <span>Expected New Installments:</span>
+                  <span className="font-mono">{expectedAdditional}</span>
+                </div>
+              </div>
+
+              {extendError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {extendError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowExtendModal(false)}
+                  disabled={busy}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy || validMonths < 1}>
+                  {busy ? "Extending..." : "Confirm Extension"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </section>
   );
 }

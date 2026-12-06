@@ -394,3 +394,206 @@ class SIPManagementTests(TestCase):
             SIPInstallment.objects.get(pk=rows[1]["installment_id"]).status,
             SIPInstallment.Status.SKIPPED,
         )
+
+    def test_extend_sip_schedule_success_durations_caps_and_preservation(self):
+        # Create open-ended SIP starting 12 months ago -> 13+ installments
+        today = date.today()
+        start_yr = today.year - 1
+        start_mo = today.month
+        start_str = f"{start_yr:04d}-{start_mo:02d}-01"
+
+        create_res = self.client.post(
+            "/api/sips/",
+            {
+                "scheme_id": self.scheme_id,
+                "name": "Extendable SIP",
+                "monthly_amount": "4000.00",
+                "start_date": start_str,
+                "installment_day": 10,
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        plan_id = create_res.data["id"]
+        initial_installments = list(
+            SIPInstallment.objects.filter(sip_plan_id=plan_id).order_by("due_date")
+        )
+        initial_count = len(initial_installments)
+        self.assertGreaterEqual(initial_count, 13)
+
+        # Mark 1st EXECUTED, 2nd SKIPPED, 3rd FAILED to verify preservation
+        self.client.post(
+            f"/api/sips/installments/{initial_installments[0].id}/execute/",
+            {"execution_date": initial_installments[0].due_date.isoformat(), "actual_amount": "4000.00", "nav": "100.00"},
+            format="json",
+        )
+        self.client.post(
+            f"/api/sips/installments/{initial_installments[1].id}/skip/",
+            {"notes": "Skipped"},
+            format="json",
+        )
+        self.client.post(
+            f"/api/sips/installments/{initial_installments[2].id}/fail/",
+            {"notes": "Failed"},
+            format="json",
+        )
+
+        # Extend by 6 months -> generates 6 new installments beyond the 13th
+        ext6 = self.client.post(
+            f"/api/sips/{plan_id}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(ext6.status_code, status.HTTP_200_OK)
+        self.assertEqual(ext6.data["generated_count"], 6)
+        self.assertEqual(len(ext6.data["generated_dates"]), 6)
+        self.assertEqual(ext6.data["total_installments"], initial_count + 6)
+
+        # Extend by 3 more months -> generates 3 more (no duplicates)
+        ext3 = self.client.post(
+            f"/api/sips/{plan_id}/generate-installments/",
+            {"additional_months": 3},
+            format="json",
+        )
+        self.assertEqual(ext3.status_code, status.HTTP_200_OK)
+        self.assertEqual(ext3.data["generated_count"], 3)
+        self.assertEqual(ext3.data["total_installments"], initial_count + 9)
+
+        # Existing EXECUTED, SKIPPED, FAILED, and SCHEDULED records are preserved
+        self.assertEqual(SIPInstallment.objects.get(pk=initial_installments[0].id).status, "EXECUTED")
+        self.assertEqual(SIPInstallment.objects.get(pk=initial_installments[1].id).status, "SKIPPED")
+        self.assertEqual(SIPInstallment.objects.get(pk=initial_installments[2].id).status, "FAILED")
+        self.assertEqual(SIPInstallment.objects.get(pk=initial_installments[3].id).status, "SCHEDULED")
+        self.assertEqual(Transaction.objects.filter(asset_id=self.asset_id, source="SIP").count(), 1)
+
+        # Invalid additional_months rejected
+        for bad_months in (0, -2, 61, "abc"):
+            bad = self.client.post(
+                f"/api/sips/{plan_id}/generate-installments/",
+                {"additional_months": bad_months},
+                format="json",
+            )
+            self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_extend_sip_restrictions_end_date_planned_count_and_status(self):
+        # 1. Restricted by end_date -> returns 0 with restriction_reason='end_date', then extends with new_end_date
+        end_sip = self.client.post(
+            "/api/sips/",
+            {
+                "scheme_id": self.scheme_id,
+                "name": "End Date Capped SIP",
+                "monthly_amount": "2000.00",
+                "start_date": "2026-01-01",
+                "end_date": "2026-03-31",
+                "installment_day": 15,
+            },
+            format="json",
+        ).data
+
+        zero_end = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(zero_end.status_code, status.HTTP_200_OK)
+        self.assertEqual(zero_end.data["generated_count"], 0)
+        self.assertEqual(zero_end.data["restriction_reason"], "end_date")
+
+        # Invalid new_end_date (earlier than start_date or current end_date) rejected
+        bad_date_1 = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6, "new_end_date": "2025-12-01"},
+            format="json",
+        )
+        self.assertEqual(bad_date_1.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_date_2 = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6, "new_end_date": "2026-02-01"},
+            format="json",
+        )
+        self.assertEqual(bad_date_2.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid new_end_date extends schedule
+        ok_end = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6, "new_end_date": "2026-05-31"},
+            format="json",
+        )
+        self.assertEqual(ok_end.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_end.data["generated_count"], 2)
+        self.assertEqual(ok_end.data["end_date"], "2026-05-31")
+
+        # 2. Restricted by total_planned_installments
+        capped_sip = self.client.post(
+            "/api/sips/",
+            {
+                "scheme_id": self.scheme_id,
+                "name": "Count Capped SIP",
+                "monthly_amount": "2000.00",
+                "start_date": "2026-01-01",
+                "installment_day": 15,
+                "total_planned_installments": 2,
+            },
+            format="json",
+        ).data
+        zero_cap = self.client.post(
+            f"/api/sips/{capped_sip['id']}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(zero_cap.status_code, status.HTTP_200_OK)
+        self.assertEqual(zero_cap.data["generated_count"], 0)
+        self.assertEqual(zero_cap.data["restriction_reason"], "total_planned_installments")
+
+        # 3. PAUSED, CANCELLED, and COMPLETED plans rejected with HTTP 400
+        self.client.post(f"/api/sips/{end_sip['id']}/pause/")
+        paused_res = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(paused_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.client.post(f"/api/sips/{end_sip['id']}/cancel/")
+        cancelled_res = self.client.post(
+            f"/api/sips/{end_sip['id']}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(cancelled_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        plan_comp = SIPPlan.objects.get(pk=capped_sip["id"])
+        plan_comp.status = SIPPlan.Status.COMPLETED
+        plan_comp.save(update_fields=["status"])
+        comp_res = self.client.post(
+            f"/api/sips/{capped_sip['id']}/generate-installments/",
+            {"additional_months": 6},
+            format="json",
+        )
+        self.assertEqual(comp_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_extend_past_date_active_sip_with_historical_new_end_date(self):
+        # Historical ACTIVE SIP whose last installment and new_end_date are both in the past
+        past_sip = self.client.post(
+            "/api/sips/",
+            {
+                "scheme_id": self.scheme_id,
+                "name": "Past Ended SIP",
+                "monthly_amount": "2500.00",
+                "start_date": "2025-01-01",
+                "end_date": "2025-03-31",
+                "installment_day": 15,
+            },
+            format="json",
+        ).data
+        self.assertEqual(past_sip["total_installments"], 3)
+
+        ext = self.client.post(
+            f"/api/sips/{past_sip['id']}/generate-installments/",
+            {"additional_months": 12, "new_end_date": "2025-05-31"},
+            format="json",
+        )
+        self.assertEqual(ext.status_code, status.HTTP_200_OK)
+        self.assertEqual(ext.data["generated_count"], 2)
+        self.assertEqual(ext.data["generated_dates"], ["2025-04-15", "2025-05-15"])
+        self.assertEqual(ext.data["total_installments"], 5)
