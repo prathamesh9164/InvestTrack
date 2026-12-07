@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from rest_framework import status
@@ -22,6 +23,7 @@ from transactions.services import create_transaction
 )
 class SecurityCronAndCommandsTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
 
     def test_single_user_passcode_session_auth_flow(self):
@@ -49,12 +51,60 @@ class SecurityCronAndCommandsTests(TestCase):
         self.assertEqual(ok.status_code, status.HTTP_200_OK)
         self.assertTrue(ok.data["authenticated"])
 
-        # 5. Authenticated session can access financial endpoints
+        # 5. Authenticated session can access financial endpoints and status reports authenticated=True
         self.assertEqual(self.client.get("/api/portfolio/summary/").status_code, status.HTTP_200_OK)
+        st_ok = self.client.get("/api/auth/status/")
+        self.assertEqual(st_ok.status_code, status.HTTP_200_OK)
+        self.assertTrue(st_ok.data["authenticated"])
 
-        # 6. Logout revokes access
-        self.client.post("/api/auth/logout/")
+        # 6. Logout revokes access and status reports authenticated=False
+        logout_res = self.client.post("/api/auth/logout/")
+        self.assertEqual(logout_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(logout_res.data["authenticated"])
         self.assertEqual(self.client.get("/api/portfolio/summary/").status_code, status.HTTP_403_FORBIDDEN)
+        st_after = self.client.get("/api/auth/status/")
+        self.assertFalse(st_after.data["authenticated"])
+
+        # 7. Session expiry revokes access
+        self.client.post(
+            "/api/auth/login/",
+            {"passcode": "super-secret-passcode"},
+            format="json",
+        )
+        self.assertEqual(self.client.get("/api/portfolio/summary/").status_code, status.HTTP_200_OK)
+        session = self.client.session
+        session.flush()
+        self.assertEqual(self.client.get("/api/portfolio/summary/").status_code, status.HTTP_403_FORBIDDEN)
+        st_expired = self.client.get("/api/auth/status/")
+        self.assertFalse(st_expired.data["authenticated"])
+
+    def test_drf_session_auth_only_and_admin_disabled_when_debug_false(self):
+        import importlib
+        from django.conf import settings
+        from django.urls import clear_url_caches, resolve, Resolver404
+        import config.urls as root_urls
+
+        self.assertEqual(
+            settings.REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"],
+            ["rest_framework.authentication.SessionAuthentication"],
+        )
+
+        # Basic auth header is ignored / rejected
+        basic_client = APIClient()
+        basic_client.credentials(HTTP_AUTHORIZATION="Basic YWRtaW46YWRtaW4=")
+        self.assertEqual(
+            basic_client.get("/api/portfolio/summary/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin route is not registered when DEBUG=False
+        with override_settings(DEBUG=False):
+            importlib.reload(root_urls)
+            clear_url_caches()
+            with self.assertRaises(Resolver404):
+                resolve("/admin/")
+        importlib.reload(root_urls)
+        clear_url_caches()
 
     def test_cron_secret_protection_and_execution(self):
         # Missing or wrong CRON_SECRET rejected

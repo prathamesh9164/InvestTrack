@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, Plus, RefreshCw, Search } from "lucide-react";
+import { Lock, Menu, Plus, RefreshCw, Search } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthGate";
 import { Button } from "@/components/ui/button";
 import { usePreferences } from "@/contexts/PreferencesContext";
 import { assetService } from "@/services/assetService";
@@ -32,6 +33,7 @@ interface HeaderProps {
 export function Header({ onOpenMobileMenu }: HeaderProps) {
   const pathname = usePathname();
   const { prefs, triggerRefresh } = usePreferences();
+  const { authRequired, locking, lockSession } = useAuth();
 
   const [query, setQuery] = useState("");
   const [openSearch, setOpenSearch] = useState(false);
@@ -186,6 +188,19 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
         >
           <RefreshCw className={`h-4 w-4 ${spinning ? "animate-spin" : ""}`} />
         </Button>
+        {authRequired && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void lockSession()}
+            disabled={locking}
+            title="Lock / Logout"
+            aria-label="Lock / Logout"
+          >
+            <Lock className="mr-1.5 h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{locking ? "Locking..." : "Lock"}</span>
+          </Button>
+        )}
         <Link href="/transactions/add">
           <Button size="sm">
             <Plus className="mr-1.5 h-4 w-4" />

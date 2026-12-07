@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "market_data",
     "analytics",
     "reports",
+    "security",
 ]
 
 HAS_WHITENOISE = importlib.util.find_spec("whitenoise") is not None
@@ -207,6 +208,9 @@ if not DEBUG:
 
 # Django REST Framework Configuration
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
     "DEFAULT_PERMISSION_CLASSES": [
         "config.permissions.PrivateOwnerPermission",
     ],

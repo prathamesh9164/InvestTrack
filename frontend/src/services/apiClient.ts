@@ -78,6 +78,13 @@ export async function apiRequest<T>(
     } catch {
       payload = undefined;
     }
+    if (
+      typeof window !== "undefined" &&
+      (response.status === 401 || response.status === 403) &&
+      !normalizedEndpoint.startsWith("/auth/")
+    ) {
+      window.dispatchEvent(new CustomEvent("investtrack:session-expired"));
+    }
     throw new ApiError(extractErrorMessage(payload, response.status), response.status, payload);
   }
 

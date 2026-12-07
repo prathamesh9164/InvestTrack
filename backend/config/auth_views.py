@@ -1,15 +1,14 @@
 """
 Single-user passcode authentication endpoints using Django HttpOnly sessions.
 """
-import hmac
-
 from django.conf import settings
 from django.middleware.csrf import get_token
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+
+from security.services import verify_passcode_with_lockout
 
 
 def _is_auth_required() -> bool:
@@ -42,8 +41,7 @@ class AuthLoginView(APIView):
     """POST /api/auth/login/ — Verify single-user passcode and issue HttpOnly session."""
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "auth_login"
+    throttle_classes = []
 
     def post(self, request):
         configured_secret = getattr(settings, "APP_ACCESS_SECRET", "")
@@ -54,7 +52,28 @@ class AuthLoginView(APIView):
             )
 
         passcode = str(request.data.get("passcode") or "")
-        if not passcode or not hmac.compare_digest(passcode, configured_secret):
+        result = verify_passcode_with_lockout(passcode, configured_secret)
+
+        if result.outcome == "DB_ERROR":
+            return Response(
+                {"detail": "Authentication service temporarily unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if result.outcome == "LOCKED":
+            return Response(
+                {
+                    "detail": (
+                        f"Too many failed passcode attempts. Try again in "
+                        f"{result.retry_after_seconds} seconds."
+                    ),
+                    "retry_after_seconds": result.retry_after_seconds,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={"Retry-After": str(result.retry_after_seconds)},
+            )
+
+        if result.outcome != "AUTHENTICATED":
             return Response(
                 {"detail": "Invalid passcode."},
                 status=status.HTTP_403_FORBIDDEN,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { validateProxyPath } from "./proxyPath";
 
 const BACKEND_API_URL = (
   process.env.BACKEND_API_URL ??
@@ -10,12 +11,7 @@ function stripCookieDomain(cookieHeader: string): string {
   return cookieHeader.replace(/;\s*Domain=[^;]+/gi, "");
 }
 
-function buildTargetUrl(pathSegments: string[], search: string): string {
-  const joinedPath = pathSegments
-    .map((segment) => segment.replace(/^\/+|\/+$/g, ""))
-    .filter(Boolean)
-    .join("/");
-  const normalizedPath = joinedPath ? `${joinedPath}/` : "";
+function buildTargetUrl(normalizedPath: string, search: string): string {
   return `${BACKEND_API_URL}/${normalizedPath}${search}`;
 }
 
@@ -24,7 +20,11 @@ async function handleProxy(
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
   const { path } = await context.params;
-  const targetUrl = buildTargetUrl(path, request.nextUrl.search);
+  const validation = validateProxyPath(path);
+  if (!validation.ok) {
+    return NextResponse.json({ detail: validation.detail }, { status: validation.status });
+  }
+  const targetUrl = buildTargetUrl(validation.normalizedPath, request.nextUrl.search);
 
   const forwardHeaders = new Headers();
   const passthroughHeaders = [
