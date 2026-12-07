@@ -9,8 +9,10 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -44,6 +46,25 @@ export default function TransactionsHistoryPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+
+  const secondaryFilterCount =
+    (market ? 1 : 0) +
+    (assetCategory ? 1 : 0) +
+    (startDate ? 1 : 0) +
+    (endDate ? 1 : 0);
+
+  const hasAnyFilter = Boolean(search.trim() || txType || secondaryFilterCount > 0);
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setTxType("");
+    setMarket("");
+    setAssetCategory("");
+    setStartDate("");
+    setEndDate("");
+    setPage(1);
+  };
 
   const fetchTransactions = useCallback(async () => {
     setLoading(true);
@@ -125,83 +146,134 @@ export default function TransactionsHistoryPage() {
       </header>
 
       {/* Filters */}
-      <div className="grid gap-3 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Search asset name or symbol..."
-            className="w-full rounded-md border bg-background py-2 pr-3 pl-9 text-sm"
-          />
+      <div className="space-y-3 rounded-lg border bg-card p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search asset name or symbol..."
+              className="w-full rounded-md border bg-background py-2 pr-3 pl-9 text-sm"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={txType}
+              onChange={(e) => {
+                setTxType(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Transaction type"
+              className="rounded-md border bg-background px-3 py-2 text-sm"
+            >
+              <option value="">All Types (BUY/SELL)</option>
+              <option value="BUY">BUY</option>
+              <option value="SELL">SELL</option>
+            </select>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={showMoreFilters}
+              onClick={() => setShowMoreFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="mr-1.5 h-3.5 w-3.5" />
+              More Filters
+              {secondaryFilterCount > 0 && (
+                <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                  {secondaryFilterCount}
+                </span>
+              )}
+            </Button>
+
+            {hasAnyFilter && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearAllFilters}>
+                <X className="mr-1 h-3.5 w-3.5" />
+                Clear Filters
+              </Button>
+            )}
+          </div>
         </div>
 
-        <select
-          value={txType}
-          onChange={(e) => {
-            setTxType(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
-        >
-          <option value="">All Types (BUY/SELL)</option>
-          <option value="BUY">BUY</option>
-          <option value="SELL">SELL</option>
-        </select>
+        {showMoreFilters && (
+          <div className="grid gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Market
+              </label>
+              <select
+                value={market}
+                onChange={(e) => {
+                  setMarket(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              >
+                <option value="">All Markets</option>
+                <option value="INDIA">India</option>
+                <option value="US">United States</option>
+              </select>
+            </div>
 
-        <select
-          value={market}
-          onChange={(e) => {
-            setMarket(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
-        >
-          <option value="">All Markets</option>
-          <option value="INDIA">India</option>
-          <option value="US">United States</option>
-        </select>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Asset Category
+              </label>
+              <select
+                value={assetCategory}
+                onChange={(e) => {
+                  setAssetCategory(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              >
+                <option value="">All Categories</option>
+                <option value="STOCK">Stock</option>
+                <option value="MUTUAL_FUND">Mutual Fund</option>
+                <option value="ETF">ETF</option>
+              </select>
+            </div>
 
-        <select
-          value={assetCategory}
-          onChange={(e) => {
-            setAssetCategory(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
-        >
-          <option value="">All Categories</option>
-          <option value="STOCK">Stock</option>
-          <option value="MUTUAL_FUND">Mutual Fund</option>
-          <option value="ETF">ETF</option>
-        </select>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Start Date
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Start date"
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
 
-        <div className="flex gap-2">
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => {
-              setStartDate(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Start date"
-            className="w-1/2 rounded-md border bg-background px-2 py-2 text-xs"
-          />
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => {
-              setEndDate(e.target.value);
-              setPage(1);
-            }}
-            aria-label="End date"
-            className="w-1/2 rounded-md border bg-background px-2 py-2 text-xs"
-          />
-        </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                End Date
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="End date"
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Table */}

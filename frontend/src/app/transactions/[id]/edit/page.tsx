@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -52,7 +52,9 @@ export default function EditTransactionPage() {
           {error ?? "Transaction not found."}
         </div>
       ) : (
-        <TransactionForm mode="edit" initialTransaction={tx} />
+        <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">Loading form...</div>}>
+          <TransactionForm mode="edit" initialTransaction={tx} />
+        </Suspense>
       )}
     </section>
   );

@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { Plus, Search, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/ToastProvider";
 import { assetService } from "@/services/assetService";
+import { marketDataService, type ExchangeRateEntry } from "@/services/marketDataService";
 import { transactionService } from "@/services/transactionService";
 import { ApiError } from "@/services/apiClient";
 import { formatCurrency } from "@/lib/formatters";
@@ -23,71 +32,146 @@ interface TransactionFormProps {
   initialTransaction?: Transaction;
 }
 
+function getIstTodayIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+}
+
+function hasNonZeroCharge(tx?: Transaction): boolean {
+  if (!tx) return false;
+  return (
+    Number(tx.brokerage) > 0 ||
+    Number(tx.taxes) > 0 ||
+    Number(tx.other_charges) > 0
+  );
+}
+
 export function TransactionForm({ mode, initialTransaction }: TransactionFormProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { showToast } = useToast();
 
-  const [assetCategory, setAssetCategory] = useState<AssetType>(
-    initialTransaction?.asset_detail.asset_type ?? "STOCK"
-  );
-  const [market, setMarket] = useState<Market>(
-    initialTransaction?.asset_detail.market ?? "INDIA"
-  );
+  const todayIst = useMemo(() => getIstTodayIso(), []);
+  const requestedAssetId = mode === "create" ? searchParams.get("asset_id")?.trim() ?? "" : "";
+  const rawTxType = mode === "create" ? searchParams.get("transaction_type")?.trim().toUpperCase() : "";
+  const requestedTxType: TransactionType = rawTxType === "SELL" ? "SELL" : "BUY";
+
+  // Asset selection & optional picker filters
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(
     initialTransaction?.asset_detail ?? null
   );
-  const [assetQuery, setAssetQuery] = useState(
-    initialTransaction
-      ? `${initialTransaction.asset_detail.symbol} — ${initialTransaction.asset_detail.name}`
-      : ""
-  );
+  const [assetQuery, setAssetQuery] = useState("");
+  const [pickerCategory, setPickerCategory] = useState<AssetType | "">("");
+  const [pickerMarket, setPickerMarket] = useState<Market | "">("");
   const [assetResults, setAssetResults] = useState<Asset[]>([]);
   const [searchingAssets, setSearchingAssets] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [prefillWarning, setPrefillWarning] = useState<string | null>(null);
 
   // Quick-add asset modal state
   const [showNewAssetModal, setShowNewAssetModal] = useState(false);
+  const [newAssetCategory, setNewAssetCategory] = useState<AssetType>("STOCK");
+  const [newAssetMarket, setNewAssetMarket] = useState<Market>("INDIA");
   const [newAssetName, setNewAssetName] = useState("");
   const [newAssetSymbol, setNewAssetSymbol] = useState("");
   const [newAssetExchange, setNewAssetExchange] = useState("NSE");
   const [newAssetIsin, setNewAssetIsin] = useState("");
   const [creatingAsset, setCreatingAsset] = useState(false);
 
-  // Transaction fields
+  // Core transaction fields
   const [transactionType, setTransactionType] = useState<TransactionType>(
-    initialTransaction?.transaction_type ?? "BUY"
+    initialTransaction?.transaction_type ?? (mode === "create" ? requestedTxType : "BUY")
   );
   const [transactionDate, setTransactionDate] = useState(
-    initialTransaction?.transaction_date ?? new Date().toISOString().slice(0, 10)
+    initialTransaction?.transaction_date ?? todayIst
   );
   const [quantity, setQuantity] = useState(initialTransaction?.quantity ?? "");
   const [unitPrice, setUnitPrice] = useState(initialTransaction?.unit_price ?? "");
-  const [currency, setCurrency] = useState<Currency>(
-    initialTransaction?.currency ?? "INR"
+
+  // Conditional FX state (USD assets only)
+  const [exchangeRate, setExchangeRate] = useState(
+    initialTransaction?.exchange_rate_to_inr ?? "1.000000"
   );
+  const [fxSourceMode, setFxSourceMode] = useState<"auto" | "manual" | "unavailable" | "preserved">(
+    mode === "edit" && initialTransaction?.currency === "USD" ? "preserved" : "auto"
+  );
+  const [latestFxEntry, setLatestFxEntry] = useState<ExchangeRateEntry | null>(null);
+  const [loadingFx, setLoadingFx] = useState(false);
+
+  // Collapsible Charges & Optional Notes
+  const [showCharges, setShowCharges] = useState<boolean>(hasNonZeroCharge(initialTransaction));
   const [brokerage, setBrokerage] = useState(initialTransaction?.brokerage ?? "0");
   const [taxes, setTaxes] = useState(initialTransaction?.taxes ?? "0");
   const [otherCharges, setOtherCharges] = useState(
     initialTransaction?.other_charges ?? "0"
   );
-  const [exchangeRate, setExchangeRate] = useState(
-    initialTransaction?.exchange_rate_to_inr ?? "1.000000"
-  );
+  const [showNotes, setShowNotes] = useState<boolean>(Boolean(initialTransaction?.notes));
   const [notes, setNotes] = useState(initialTransaction?.notes ?? "");
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Search existing assets
+  const currency: Currency = selectedAsset?.currency ?? initialTransaction?.currency ?? "INR";
+  const isMutualFund = selectedAsset?.asset_type === "MUTUAL_FUND";
+  const isUsdAsset = currency === "USD";
+
+  const handleSelectAsset = useCallback(
+    (asset: Asset) => {
+      setSelectedAsset(asset);
+      setPrefillWarning(null);
+      setAssetQuery("");
+      setShowDropdown(false);
+      if (asset.currency === "INR") {
+        setExchangeRate("1.000000");
+        setFxSourceMode("auto");
+        setLatestFxEntry(null);
+        setLoadingFx(false);
+      } else if (!(mode === "edit" && initialTransaction?.asset === asset.id)) {
+        setExchangeRate("");
+        setLatestFxEntry(null);
+        setLoadingFx(true);
+      }
+    },
+    [mode, initialTransaction]
+  );
+
+  // Prefill from ?asset_id=<id>
   useEffect(() => {
+    if (!requestedAssetId || mode !== "create") return;
+    let active = true;
+    assetService
+      .list()
+      .then((res) => {
+        if (!active) return;
+        const found = res.results.find((a) => a.id === requestedAssetId);
+        if (found) {
+          handleSelectAsset(found);
+        } else {
+          setPrefillWarning("Requested asset was not found. Please search and select an asset.");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setPrefillWarning("Could not load preselected asset. Please search below.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestedAssetId, mode, handleSelectAsset]);
+
+  // Unified asset search
+  useEffect(() => {
+    if (selectedAsset) return;
     let active = true;
     const timer = setTimeout(() => {
       setSearchingAssets(true);
       assetService
         .search({
           q: assetQuery,
-          asset_type: assetCategory,
-          market,
+          asset_type: pickerCategory || undefined,
+          market: pickerMarket || undefined,
         })
         .then((res) => {
           if (active) setAssetResults(res.results);
@@ -98,44 +182,72 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
         .finally(() => {
           if (active) setSearchingAssets(false);
         });
-    }, 200);
+    }, 180);
 
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [assetQuery, assetCategory, market]);
+  }, [assetQuery, pickerCategory, pickerMarket, selectedAsset]);
 
-  const handleMarketChange = (nextMarket: Market) => {
-    setMarket(nextMarket);
-    setSelectedAsset(null);
-    setAssetQuery("");
-    setCurrency(nextMarket === "US" ? "USD" : "INR");
-    setExchangeRate(nextMarket === "US" ? "85.000000" : "1.000000");
-    setNewAssetExchange(
-      assetCategory === "MUTUAL_FUND" ? "AMFI" : nextMarket === "US" ? "NASDAQ" : "NSE"
-    );
-  };
-
-  const handleCategoryChange = (nextCategory: AssetType) => {
-    setAssetCategory(nextCategory);
-    setSelectedAsset(null);
-    setAssetQuery("");
-    setNewAssetExchange(
-      nextCategory === "MUTUAL_FUND" ? "AMFI" : market === "US" ? "NASDAQ" : "NSE"
-    );
-  };
-
-  const handleSelectAsset = (asset: Asset) => {
-    setSelectedAsset(asset);
-    setAssetCategory(asset.asset_type);
-    setMarket(asset.market);
-    setCurrency(asset.currency);
-    if (asset.currency === "INR") {
-      setExchangeRate("1.000000");
+  // Conditional USD/INR FX fetch when a USD asset is selected in create mode
+  useEffect(() => {
+    if (!selectedAsset || selectedAsset.currency !== "USD") return;
+    if (mode === "edit" && initialTransaction?.asset === selectedAsset.id) {
+      return;
     }
-    setAssetQuery(`${asset.symbol} — ${asset.name}`);
-    setShowDropdown(false);
+
+    let active = true;
+    marketDataService
+      .getLatestUsdInrRate()
+      .then((entry) => {
+        if (!active) return;
+        if (entry && Number(entry.exchange_rate) > 0) {
+          setLatestFxEntry(entry);
+          setExchangeRate(entry.exchange_rate);
+          setFxSourceMode("auto");
+        } else {
+          setLatestFxEntry(null);
+          setExchangeRate("");
+          setFxSourceMode("unavailable");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setLatestFxEntry(null);
+        setExchangeRate("");
+        setFxSourceMode("unavailable");
+      })
+      .finally(() => {
+        if (active) setLoadingFx(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedAsset, mode, initialTransaction]);
+
+  const handleClearAsset = () => {
+    setSelectedAsset(null);
+    setAssetQuery("");
+    setShowDropdown(true);
+  };
+
+  const handleNewAssetCategoryChange = (cat: AssetType) => {
+    setNewAssetCategory(cat);
+    if (cat === "MUTUAL_FUND") {
+      setNewAssetMarket("INDIA");
+      setNewAssetExchange("AMFI");
+    } else {
+      setNewAssetExchange(newAssetMarket === "US" ? "NASDAQ" : "NSE");
+    }
+  };
+
+  const handleNewAssetMarketChange = (mkt: Market) => {
+    setNewAssetMarket(mkt);
+    setNewAssetExchange(
+      newAssetCategory === "MUTUAL_FUND" ? "AMFI" : mkt === "US" ? "NASDAQ" : "NSE"
+    );
   };
 
   const handleCreateAsset = async () => {
@@ -148,10 +260,10 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
       const created = await assetService.create({
         name: newAssetName.trim(),
         symbol: newAssetSymbol.trim().toUpperCase(),
-        asset_type: assetCategory,
-        market,
+        asset_type: newAssetCategory,
+        market: newAssetMarket,
         exchange: newAssetExchange.trim().toUpperCase(),
-        currency: market === "US" ? "USD" : "INR",
+        currency: newAssetMarket === "US" ? "USD" : "INR",
         isin: newAssetIsin.trim() || null,
       });
       handleSelectAsset(created);
@@ -175,15 +287,31 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
     const brok = Number(brokerage) || 0;
     const tax = Number(taxes) || 0;
     const other = Number(otherCharges) || 0;
-    const fx = Number(exchangeRate) || 1;
+    const fx = isUsdAsset ? Number(exchangeRate) || 0 : 1;
 
     const gross = qty * price;
     const charges = brok + tax + other;
     const net = transactionType === "BUY" ? gross + charges : gross - charges;
-    const netInr = currency === "USD" ? net * fx : net;
+    const netInr = isUsdAsset ? (fx > 0 ? net * fx : null) : net;
 
     return { gross, charges, net, netInr };
-  }, [quantity, unitPrice, brokerage, taxes, otherCharges, exchangeRate, transactionType, currency]);
+  }, [
+    quantity,
+    unitPrice,
+    brokerage,
+    taxes,
+    otherCharges,
+    exchangeRate,
+    transactionType,
+    isUsdAsset,
+  ]);
+
+  const showHistoricalFxWarning =
+    isUsdAsset &&
+    fxSourceMode === "auto" &&
+    latestFxEntry !== null &&
+    Boolean(transactionDate) &&
+    transactionDate < latestFxEntry.rate_date;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -194,19 +322,21 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
       return;
     }
     if (Number(quantity) <= 0) {
-      setFormError("Quantity must be greater than zero.");
+      setFormError(`${isMutualFund ? "Units" : "Quantity"} must be greater than zero.`);
       return;
     }
     if (Number(unitPrice) <= 0) {
-      setFormError("Unit price must be greater than zero.");
+      setFormError(`${isMutualFund ? "NAV" : "Unit price"} must be greater than zero.`);
       return;
     }
     if (Number(brokerage) < 0 || Number(taxes) < 0 || Number(otherCharges) < 0) {
       setFormError("Charges cannot be negative.");
       return;
     }
-    if (Number(exchangeRate) <= 0) {
-      setFormError("Exchange rate to INR must be positive.");
+
+    const effectiveFx = isUsdAsset ? exchangeRate.trim() : "1.000000";
+    if (!effectiveFx || !(Number(effectiveFx) > 0)) {
+      setFormError("A valid positive USD/INR exchange rate is required for USD assets.");
       return;
     }
 
@@ -220,8 +350,8 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
       brokerage: (brokerage || "0").trim(),
       taxes: (taxes || "0").trim(),
       other_charges: (otherCharges || "0").trim(),
-      currency,
-      exchange_rate_to_inr: (exchangeRate || "1").trim(),
+      currency: selectedAsset.currency,
+      exchange_rate_to_inr: effectiveFx,
       notes: notes.trim(),
     };
 
@@ -249,7 +379,7 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
     <div className="grid gap-6 lg:grid-cols-3">
       <form
         onSubmit={handleSubmit}
-        className="space-y-6 rounded-lg border bg-card p-6 lg:col-span-2"
+        className="space-y-5 rounded-lg border bg-card p-6 lg:col-span-2"
       >
         {formError && (
           <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -257,42 +387,17 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
           </div>
         )}
 
-        {/* Asset Selection */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Asset Category
-            </label>
-            <select
-              value={assetCategory}
-              onChange={(e) => handleCategoryChange(e.target.value as AssetType)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-            >
-              <option value="STOCK">Stock</option>
-              <option value="MUTUAL_FUND">Mutual Fund</option>
-              <option value="ETF">ETF</option>
-            </select>
+        {prefillWarning && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+            {prefillWarning}
           </div>
+        )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Market
-            </label>
-            <select
-              value={market}
-              onChange={(e) => handleMarketChange(e.target.value as Market)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-            >
-              <option value="INDIA">India (NSE / BSE / AMFI)</option>
-              <option value="US">United States (NASDAQ / NYSE)</option>
-            </select>
-          </div>
-        </div>
-
+        {/* 1. Unified Asset Picker */}
         <div className="relative">
           <div className="mb-1.5 flex items-center justify-between">
             <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Asset Name / Symbol
+              Asset
             </label>
             <button
               type="button"
@@ -304,54 +409,116 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
             </button>
           </div>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
-            <input
-              type="text"
-              value={assetQuery}
-              onFocus={() => setShowDropdown(true)}
-              onChange={(e) => {
-                setAssetQuery(e.target.value);
-                setSelectedAsset(null);
-                setShowDropdown(true);
-              }}
-              placeholder="Search by symbol, name, or ISIN..."
-              className="w-full rounded-md border bg-background py-2 pr-9 pl-9 text-sm"
-            />
-            {searchingAssets && (
-              <Loader2 className="absolute top-2.5 right-3 h-4 w-4 animate-spin text-muted-foreground" />
-            )}
-          </div>
-
-          {showDropdown && (
-            <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border bg-popover shadow-md">
-              {assetResults.length === 0 ? (
-                <div className="p-3 text-xs text-muted-foreground">
-                  No matching assets found. Click &ldquo;Add New Asset&rdquo; to create one.
-                </div>
-              ) : (
-                assetResults.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectAsset(item)}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-accent"
-                  >
-                    <div>
-                      <span className="font-medium">{item.symbol}</span>
-                      <span className="ml-2 text-muted-foreground">{item.name}</span>
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      {item.exchange || item.market} · {item.currency}
-                    </span>
-                  </button>
-                ))
+          {selectedAsset ? (
+            <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold">{selectedAsset.symbol}</span>
+                <span className="text-muted-foreground">{selectedAsset.name}</span>
+                <span className="rounded bg-background px-2 py-0.5 text-xs font-medium border">
+                  {selectedAsset.exchange || selectedAsset.market} · {selectedAsset.currency}
+                </span>
+              </div>
+              {mode === "create" && (
+                <button
+                  type="button"
+                  onClick={handleClearAsset}
+                  className="ml-2 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Change
+                </button>
               )}
             </div>
+          ) : (
+            <>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={assetQuery}
+                  onFocus={() => setShowDropdown(true)}
+                  onChange={(e) => {
+                    setAssetQuery(e.target.value);
+                    setShowDropdown(true);
+                  }}
+                  placeholder="Search across symbol, name, or ISIN..."
+                  className="w-full rounded-md border bg-background py-2 pr-9 pl-9 text-sm"
+                />
+                {searchingAssets && (
+                  <Loader2 className="absolute top-2.5 right-3 h-4 w-4 animate-spin text-muted-foreground" />
+                )}
+              </div>
+
+              {showDropdown && (
+                <div className="absolute z-20 mt-1 w-full rounded-md border bg-popover shadow-md">
+                  {/* Compact filter pills inside picker */}
+                  <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/30 px-2.5 py-2 text-[11px]">
+                    {(["", "STOCK", "MUTUAL_FUND", "ETF"] as const).map((cat) => (
+                      <button
+                        key={cat || "ALL_CAT"}
+                        type="button"
+                        onClick={() => setPickerCategory(cat)}
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          pickerCategory === cat
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-background text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {cat === ""
+                          ? "All Types"
+                          : cat === "MUTUAL_FUND"
+                            ? "Mutual Fund"
+                            : cat}
+                      </button>
+                    ))}
+                    <span className="mx-1 text-border">|</span>
+                    {(["", "INDIA", "US"] as const).map((mkt) => (
+                      <button
+                        key={mkt || "ALL_MKT"}
+                        type="button"
+                        onClick={() => setPickerMarket(mkt)}
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          pickerMarket === mkt
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-background text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {mkt === "" ? "All Markets" : mkt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto">
+                    {assetResults.length === 0 ? (
+                      <div className="p-3 text-xs text-muted-foreground">
+                        No matching assets found. Click &ldquo;Add New Asset&rdquo; to create one.
+                      </div>
+                    ) : (
+                      assetResults.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectAsset(item)}
+                          className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-accent"
+                        >
+                          <div>
+                            <span className="font-medium">{item.symbol}</span>
+                            <span className="ml-2 text-muted-foreground">{item.name}</span>
+                          </div>
+                          <span className="text-xs text-muted-foreground">
+                            {item.exchange || item.market} · {item.currency}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
-        {/* Transaction Type & Date */}
+        {/* 2. Core Transaction Fields */}
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -391,11 +558,10 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
           </div>
         </div>
 
-        {/* Quantity, Price, Currency */}
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Quantity
+              {isMutualFund ? "Units" : "Quantity"}
             </label>
             <input
               type="number"
@@ -404,14 +570,14 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
               required
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
-              placeholder="e.g. 10 or 2.5"
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              placeholder={isMutualFund ? "e.g. 47.619048" : "e.g. 10 or 2.5"}
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
             />
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Unit Price
+              {isMutualFund ? "NAV (INR)" : `Unit Price (${currency})`}
             </label>
             <input
               type="number"
@@ -421,105 +587,166 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
               value={unitPrice}
               onChange={(e) => setUnitPrice(e.target.value)}
               placeholder="0.00"
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
             />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Currency
-            </label>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value as Currency)}
-              disabled={Boolean(selectedAsset)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-70"
-            >
-              <option value="INR">INR (₹)</option>
-              <option value="USD">USD ($)</option>
-            </select>
           </div>
         </div>
 
-        {/* Charges & FX */}
-        <div className="grid gap-4 sm:grid-cols-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Brokerage
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={brokerage}
-              onChange={(e) => setBrokerage(e.target.value)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </div>
+        {/* 3. Conditional FX Field (USD Assets Only) */}
+        {isUsdAsset && (
+          <div className="space-y-2 rounded-md border bg-muted/30 p-3.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                FX Rate to INR
+              </label>
+              <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-background border">
+                {loadingFx
+                  ? "Fetching latest..."
+                  : fxSourceMode === "auto" && latestFxEntry
+                    ? `Automatic (${latestFxEntry.rate_date})`
+                    : fxSourceMode === "preserved"
+                      ? "Preserved"
+                      : fxSourceMode === "manual"
+                        ? "Manual override"
+                        : "Unavailable"}
+              </span>
+            </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Taxes
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={taxes}
-              onChange={(e) => setTaxes(e.target.value)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Other Charges
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={otherCharges}
-              onChange={(e) => setOtherCharges(e.target.value)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              FX Rate to INR
-            </label>
             <input
               type="number"
               step="any"
               min="0.000001"
               required
               value={exchangeRate}
-              onChange={(e) => setExchangeRate(e.target.value)}
-              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              onChange={(e) => {
+                setExchangeRate(e.target.value);
+                setFxSourceMode("manual");
+              }}
+              placeholder="Enter USD/INR rate (e.g. 84.50)"
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
             />
+
+            {fxSourceMode === "unavailable" && (
+              <p className="flex items-center gap-1.5 text-xs text-rose-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                No stored USD/INR rate found. Enter the exchange rate manually to continue.
+              </p>
+            )}
+
+            {showHistoricalFxWarning && (
+              <p className="flex items-center gap-1.5 text-xs text-amber-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Using latest stored rate ({latestFxEntry.rate_date}) for an older trade date (
+                {transactionDate}). Override if you have the historical execution rate.
+              </p>
+            )}
           </div>
+        )}
+
+        {/* 4. Collapsible Charges */}
+        <div className="rounded-md border">
+          <button
+            type="button"
+            onClick={() => setShowCharges((v) => !v)}
+            className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <span>
+              Charges &amp; Taxes{" "}
+              {summary.charges > 0
+                ? `(${formatCurrency(summary.charges, currency)})`
+                : "(Optional · ₹0.00)"}
+            </span>
+            {showCharges ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+
+          {showCharges && (
+            <div className="grid gap-4 border-t p-3.5 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Brokerage
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={brokerage}
+                  onChange={(e) => setBrokerage(e.target.value)}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Taxes
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={taxes}
+                  onChange={(e) => setTaxes(e.target.value)}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Other Charges
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={otherCharges}
+                  onChange={(e) => setOtherCharges(e.target.value)}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm font-mono"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Notes */}
-        <div>
-          <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Notes (Optional)
-          </label>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Broker reference, thesis, or remarks..."
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-          />
+        {/* 5. Compact Optional Notes & Reference */}
+        <div className="rounded-md border">
+          <button
+            type="button"
+            onClick={() => setShowNotes((v) => !v)}
+            className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <span>Notes &amp; Reference (Optional)</span>
+            {showNotes ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+
+          {showNotes && (
+            <div className="space-y-2 border-t p-3.5">
+              {initialTransaction?.import_batch && (
+                <p className="text-[11px] text-muted-foreground">
+                  Source: <strong>{initialTransaction.source}</strong> · Import Batch:{" "}
+                  <span className="font-mono">{initialTransaction.import_batch}</span>
+                </p>
+              )}
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Broker reference, folio number, thesis, or remarks..."
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end gap-3 border-t pt-4">
           <Button type="button" variant="outline" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button type="submit" disabled={submitting}>
+          <Button type="submit" disabled={submitting || (isUsdAsset && loadingFx)}>
             {submitting
               ? "Saving..."
               : mode === "edit"
@@ -557,16 +784,18 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
             <span className="text-muted-foreground">Total Charges</span>
             <span>{formatCurrency(summary.charges, currency)}</span>
           </div>
-          <div className="border-t pt-2.5 flex justify-between text-base font-semibold">
+          <div className="flex justify-between border-t pt-2.5 text-base font-semibold">
             <span>
               {transactionType === "BUY" ? "Total Purchase Cost" : "Net Sale Proceeds"}
             </span>
             <span>{formatCurrency(summary.net, currency)}</span>
           </div>
-          {currency === "USD" && (
+          {isUsdAsset && (
             <div className="flex justify-between text-xs text-muted-foreground">
-              <span>INR Equivalent (@ {exchangeRate})</span>
-              <span>{formatCurrency(summary.netInr, "INR")}</span>
+              <span>INR Equivalent (@ {exchangeRate || "—"})</span>
+              <span>
+                {summary.netInr !== null ? formatCurrency(summary.netInr, "INR") : "Unavailable"}
+              </span>
             </div>
           )}
         </div>
@@ -582,6 +811,35 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
           <div className="w-full max-w-md space-y-4 rounded-lg border bg-card p-6 shadow-xl">
             <h3 className="text-lg font-semibold">Add New Asset</h3>
             <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Category
+                  </label>
+                  <select
+                    value={newAssetCategory}
+                    onChange={(e) => handleNewAssetCategoryChange(e.target.value as AssetType)}
+                    className="w-full rounded-md border bg-background px-3 py-2"
+                  >
+                    <option value="STOCK">Stock</option>
+                    <option value="MUTUAL_FUND">Mutual Fund</option>
+                    <option value="ETF">ETF</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Market
+                  </label>
+                  <select
+                    value={newAssetMarket}
+                    onChange={(e) => handleNewAssetMarketChange(e.target.value as Market)}
+                    className="w-full rounded-md border bg-background px-3 py-2"
+                  >
+                    <option value="INDIA">India (INR)</option>
+                    <option value="US">US (USD)</option>
+                  </select>
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
                   Asset Name
@@ -632,11 +890,6 @@ export function TransactionForm({ mode, initialTransaction }: TransactionFormPro
                   className="w-full rounded-md border bg-background px-3 py-2"
                 />
               </div>
-              <p className="text-xs text-muted-foreground">
-                Category: <strong>{assetCategory}</strong> · Market:{" "}
-                <strong>{market}</strong> · Currency:{" "}
-                <strong>{market === "US" ? "USD" : "INR"}</strong>
-              </p>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button

@@ -319,6 +319,7 @@ export default function PortfolioPage() {
                     Return <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
+                <th className="px-3 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -387,6 +388,22 @@ export default function PortfolioPage() {
                     className={`whitespace-nowrap px-3 text-right font-mono font-semibold ${pnlColor(h.return_percentage)}`}
                   >
                     {formatPercentage(h.return_percentage)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <Link
+                        href={`/transactions/add?asset_id=${h.asset_id}`}
+                        className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                      >
+                        Buy
+                      </Link>
+                      <Link
+                        href={`/transactions/add?asset_id=${h.asset_id}&transaction_type=SELL`}
+                        className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                      >
+                        Sell
+                      </Link>
+                    </div>
                   </td>
                 </tr>
               ))}

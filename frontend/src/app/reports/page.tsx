@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Download, FileSpreadsheet, FileText } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -42,6 +42,16 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const secondaryFilterCount =
+    (market ? 1 : 0) + (category ? 1 : 0) + (assetId ? 1 : 0);
+
+  const clearSecondaryFilters = () => {
+    setMarket("");
+    setCategory("");
+    setAssetId("");
+  };
 
   useEffect(() => {
     assetService
@@ -127,122 +137,155 @@ export default function ReportsPage() {
             Preview live investment reports and export to PDF, Excel (XLSX), or CSV.
           </p>
         </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={exporting !== null}
-            onClick={() => handleExport("pdf")}
-          >
-            <FileText className="mr-1.5 h-4 w-4" />
-            {exporting === "pdf" ? "Exporting..." : "Export PDF"}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={exporting !== null}
-            onClick={() => handleExport("excel")}
-          >
-            <FileSpreadsheet className="mr-1.5 h-4 w-4" />
-            {exporting === "excel" ? "Exporting..." : "Export Excel"}
-          </Button>
-          <Button
-            size="sm"
-            disabled={exporting !== null}
-            onClick={() => handleExport("csv")}
-          >
-            <Download className="mr-1.5 h-4 w-4" />
-            {exporting === "csv" ? "Exporting..." : "Export CSV"}
-          </Button>
-        </div>
       </header>
 
-      {/* Report Type & Filters */}
+      {/* Consolidated Toolbar */}
       <div className="space-y-3 rounded-xl border bg-card p-4 shadow-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {REPORT_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setReportType(opt.value)}
-              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
-                reportType === opt.value
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-background text-muted-foreground hover:bg-accent"
-              }`}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={reportType}
+              onChange={(e) => setReportType(e.target.value as ReportType)}
+              aria-label="Report type"
+              className="rounded-md border bg-background px-3 py-1.5 text-xs font-medium"
             >
-              {opt.label}
-            </button>
-          ))}
+              {REPORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+              aria-label="Reporting period"
+              className="rounded-md border bg-background px-3 py-1.5 text-xs"
+            >
+              {PERIODS.map((p) => (
+                <option key={p} value={p}>
+                  Period: {p}
+                </option>
+              ))}
+            </select>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={showFilters}
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="mr-1.5 h-3.5 w-3.5" />
+              Filters
+              {secondaryFilterCount > 0 && (
+                <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                  {secondaryFilterCount}
+                </span>
+              )}
+            </Button>
+
+            {secondaryFilterCount > 0 && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearSecondaryFilters}>
+                <X className="mr-1 h-3.5 w-3.5" />
+                Clear Filters
+              </Button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={exporting !== null}
+              onClick={() => handleExport("pdf")}
+            >
+              <FileText className="mr-1.5 h-4 w-4" />
+              {exporting === "pdf" ? "Exporting..." : "Export PDF"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={exporting !== null}
+              onClick={() => handleExport("excel")}
+            >
+              <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+              {exporting === "excel" ? "Exporting..." : "Export Excel"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={exporting !== null}
+              onClick={() => handleExport("csv")}
+            >
+              <Download className="mr-1.5 h-4 w-4" />
+              {exporting === "csv" ? "Exporting..." : "Export CSV"}
+            </Button>
+          </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <select
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-            className="rounded-md border bg-background px-3 py-1.5 text-xs"
-          >
-            {PERIODS.map((p) => (
-              <option key={p} value={p}>
-                Period: {p}
-              </option>
-            ))}
-          </select>
+        {(period === "CUSTOM" || showFilters) && (
+          <div className="grid gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            {period === "CUSTOM" && (
+              <>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  aria-label="Start date"
+                  className="rounded-md border bg-background px-3 py-1.5 text-xs"
+                />
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  aria-label="End date"
+                  className="rounded-md border bg-background px-3 py-1.5 text-xs"
+                />
+              </>
+            )}
 
-          {period === "CUSTOM" && (
-            <>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                aria-label="Start date"
-                className="rounded-md border bg-background px-3 py-1.5 text-xs"
-              />
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                aria-label="End date"
-                className="rounded-md border bg-background px-3 py-1.5 text-xs"
-              />
-            </>
-          )}
+            {showFilters && (
+              <>
+                <select
+                  value={market}
+                  onChange={(e) => setMarket(e.target.value)}
+                  aria-label="Market filter"
+                  className="rounded-md border bg-background px-3 py-1.5 text-xs"
+                >
+                  <option value="">All Markets</option>
+                  <option value="INDIA">India</option>
+                  <option value="US">United States</option>
+                </select>
 
-          <select
-            value={market}
-            onChange={(e) => setMarket(e.target.value)}
-            className="rounded-md border bg-background px-3 py-1.5 text-xs"
-          >
-            <option value="">All Markets</option>
-            <option value="INDIA">India</option>
-            <option value="US">United States</option>
-          </select>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  aria-label="Category filter"
+                  className="rounded-md border bg-background px-3 py-1.5 text-xs"
+                >
+                  <option value="">All Categories</option>
+                  <option value="STOCK">Stock</option>
+                  <option value="MUTUAL_FUND">Mutual Fund</option>
+                  <option value="ETF">ETF</option>
+                </select>
 
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="rounded-md border bg-background px-3 py-1.5 text-xs"
-          >
-            <option value="">All Categories</option>
-            <option value="STOCK">Stock</option>
-            <option value="MUTUAL_FUND">Mutual Fund</option>
-            <option value="ETF">ETF</option>
-          </select>
-
-          <select
-            value={assetId}
-            onChange={(e) => setAssetId(e.target.value)}
-            className="rounded-md border bg-background px-3 py-1.5 text-xs"
-          >
-            <option value="">All Assets</option>
-            {assets.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.symbol} — {a.name}
-              </option>
-            ))}
-          </select>
-        </div>
+                <select
+                  value={assetId}
+                  onChange={(e) => setAssetId(e.target.value)}
+                  aria-label="Asset filter"
+                  className="rounded-md border bg-background px-3 py-1.5 text-xs"
+                >
+                  <option value="">All Assets</option>
+                  {assets.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.symbol} — {a.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Preview */}

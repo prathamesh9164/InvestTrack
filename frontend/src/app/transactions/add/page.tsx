@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { TransactionForm } from "@/components/transactions/TransactionForm";
@@ -19,7 +20,9 @@ export default function AddTransactionPage() {
         </p>
       </header>
 
-      <TransactionForm mode="create" />
+      <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading form...</div>}>
+        <TransactionForm mode="create" />
+      </Suspense>
     </section>
   );
 }

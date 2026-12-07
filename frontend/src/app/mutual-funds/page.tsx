@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Plus, Search, Upload } from "lucide-react";
+import { ChevronDown, Plus, Search, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/ToastProvider";
 import { ApiError } from "@/services/apiClient";
@@ -24,6 +24,28 @@ export default function MutualFundsPage() {
   const [navFile, setNavFile] = useState<File | null>(null);
   const [navPreview, setNavPreview] = useState<NAVImportPreviewResponse | null>(null);
   const [importingNav, setImportingNav] = useState(false);
+
+  // Import dropdown menu
+  const [showImportMenu, setShowImportMenu] = useState(false);
+  const importMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showImportMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (importMenuRef.current && !importMenuRef.current.contains(e.target as Node)) {
+        setShowImportMenu(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowImportMenu(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [showImportMenu]);
 
   const loadSchemes = () => {
     setLoading(true);
@@ -130,17 +152,48 @@ export default function MutualFundsPage() {
             Manage Indian mutual fund schemes, lump-sum investments, redemptions, and NAV history.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/mutual-funds/statement-import">
-            <Button variant="outline">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative" ref={importMenuRef}>
+            <Button
+              type="button"
+              variant="outline"
+              aria-haspopup="menu"
+              aria-expanded={showImportMenu}
+              onClick={() => setShowImportMenu((v) => !v)}
+            >
               <Upload className="mr-2 h-4 w-4" />
-              Import AMC Statement
+              Import
+              <ChevronDown className="ml-1.5 h-3.5 w-3.5" />
             </Button>
-          </Link>
-          <Button variant="outline" onClick={() => setShowNavImport(true)}>
-            <Upload className="mr-2 h-4 w-4" />
-            Import NAV CSV
-          </Button>
+            {showImportMenu && (
+              <div
+                role="menu"
+                className="absolute right-0 z-20 mt-1.5 w-52 rounded-md border bg-popover p-1 shadow-md"
+              >
+                <Link
+                  href="/mutual-funds/statement-import"
+                  role="menuitem"
+                  onClick={() => setShowImportMenu(false)}
+                  className="flex w-full items-center gap-2 rounded px-3 py-2 text-sm hover:bg-accent"
+                >
+                  <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+                  Import AMC Statement
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowImportMenu(false);
+                    setShowNavImport(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent"
+                >
+                  <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+                  Import NAV CSV
+                </button>
+              </div>
+            )}
+          </div>
           <Link href="/mutual-funds/add">
             <Button>
               <Plus className="mr-2 h-4 w-4" />

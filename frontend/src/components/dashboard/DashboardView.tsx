@@ -7,12 +7,10 @@ import { motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDownRight,
-  ArrowUpDown,
   ArrowUpRight,
   CalendarClock,
   Landmark,
   Plus,
-  Search,
   Upload,
 } from "lucide-react";
 import { AllocationDonut } from "@/components/dashboard/AllocationDonut";
@@ -32,7 +30,6 @@ import {
   formatCurrency,
   formatPercentage,
   formatPnL,
-  formatQuantity,
 } from "@/lib/formatters";
 import type {
   PortfolioAllocationResponse,
@@ -62,9 +59,6 @@ export function DashboardView() {
   const [perfSeries, setPerfSeries] = useState<HistoricalSnapshotPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const [holdingSearch, setHoldingSearch] = useState("");
-  const [holdingSortAsc, setHoldingSortAsc] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -111,21 +105,15 @@ export function DashboardView() {
     };
   }, [refreshTick]);
 
-  const filteredHoldings = useMemo(() => {
-    const q = holdingSearch.trim().toLowerCase();
-    const list = q
-      ? holdings.filter(
-          (h) =>
-            h.symbol.toLowerCase().includes(q) ||
-            h.asset_name.toLowerCase().includes(q)
-        )
-      : holdings;
-    return [...list].sort((a, b) =>
-      holdingSortAsc
-        ? a.symbol.localeCompare(b.symbol)
-        : b.symbol.localeCompare(a.symbol)
-    );
-  }, [holdings, holdingSearch, holdingSortAsc]);
+  const topHoldings = useMemo(() => {
+    return [...holdings]
+      .sort((a, b) => {
+        const valA = Number(a.inr_valuation.market_value_inr ?? a.inr_valuation.invested_capital_inr) || 0;
+        const valB = Number(b.inr_valuation.market_value_inr ?? b.inr_valuation.invested_capital_inr) || 0;
+        return valB - valA;
+      })
+      .slice(0, 5);
+  }, [holdings]);
 
   const sipMetrics = useMemo(() => {
     let activeCount = 0;
@@ -154,8 +142,8 @@ export function DashboardView() {
   if (loading) {
     return (
       <div className="mx-auto max-w-7xl space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          {Array.from({ length: 6 }).map((_, i) => (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 rounded-xl" />
           ))}
         </div>
@@ -203,33 +191,21 @@ export function DashboardView() {
           </div>
         )}
 
-      {/* A. Portfolio Summary Cards */}
+      {/* A. Portfolio Summary Cards (4 Primary KPIs) */}
       {summary && (
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border bg-card p-4 shadow-xs">
-            <p className="text-xs text-muted-foreground">Invested Capital</p>
+            <p className="text-xs text-muted-foreground">Invested Amount</p>
             <p className="mt-1.5 font-mono text-lg font-semibold">
               {formatCurrency(summary.total_invested_capital_inr, "INR", prefs.numberFormat)}
             </p>
           </div>
           <div className="rounded-xl border bg-card p-4 shadow-xs">
-            <p className="text-xs text-muted-foreground">Market Value</p>
+            <p className="text-xs text-muted-foreground">Current Market Value</p>
             <p className="mt-1.5 font-mono text-lg font-semibold">
               {summary.current_market_value_inr !== null
                 ? formatCurrency(summary.current_market_value_inr, "INR", prefs.numberFormat)
                 : "Unavailable"}
-            </p>
-          </div>
-          <div className="rounded-xl border bg-card p-4 shadow-xs">
-            <p className="text-xs text-muted-foreground">Realized P&amp;L</p>
-            <p className={`mt-1.5 font-mono text-lg font-semibold ${pnlTextClass(summary.realized_pnl_inr)}`}>
-              {formatPnL(summary.realized_pnl_inr, "INR", prefs.numberFormat)}
-            </p>
-          </div>
-          <div className="rounded-xl border bg-card p-4 shadow-xs">
-            <p className="text-xs text-muted-foreground">Unrealized P&amp;L</p>
-            <p className={`mt-1.5 font-mono text-lg font-semibold ${pnlTextClass(summary.unrealized_pnl_inr)}`}>
-              {formatPnL(summary.unrealized_pnl_inr, "INR", prefs.numberFormat)}
             </p>
           </div>
           <div className="rounded-xl border bg-card p-4 shadow-xs">
@@ -249,7 +225,7 @@ export function DashboardView() {
         </section>
       )}
 
-      {/* G. Quick Actions */}
+      {/* B. Quick Actions */}
       <section className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-4 shadow-xs">
         <span className="mr-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Quick Actions
@@ -260,7 +236,7 @@ export function DashboardView() {
             Add BUY
           </Button>
         </Link>
-        <Link href="/transactions/add">
+        <Link href="/transactions/add?transaction_type=SELL">
           <Button size="sm" variant="outline">
             <ArrowUpRight className="mr-1.5 h-3.5 w-3.5 text-rose-600" />
             Add SELL
@@ -292,125 +268,55 @@ export function DashboardView() {
         <AllocationDonut allocation={allocation} />
       </section>
 
-      {/* D. Holdings Overview */}
-      <section className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-sm font-semibold">Holdings Overview</h3>
-            <p className="text-xs text-muted-foreground">
-              {holdings.length} active position(s)
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
-              <input
-                type="text"
-                value={holdingSearch}
-                onChange={(e) => setHoldingSearch(e.target.value)}
-                placeholder="Filter holdings..."
-                className="rounded-md border bg-background py-1 pr-2.5 pl-8 text-xs"
-              />
+      {/* D, E & F. Top 5 Holdings, Recent 5 Transactions & SIP Overview */}
+      <section className="grid gap-6 lg:grid-cols-3">
+        <div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold">Top Holdings</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Top {topHoldings.length} of {holdings.length} active
+              </p>
             </div>
-            <Link href="/portfolio">
-              <Button variant="outline" size="sm">
-                View All
-              </Button>
+            <Link href="/portfolio" className="text-xs text-primary hover:underline">
+              View All
             </Link>
           </div>
-        </div>
-
-        {filteredHoldings.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground">
-            No active holdings found.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b text-[11px] uppercase text-muted-foreground">
-                <tr>
-                  <th className="py-2 pr-3">
-                    <button
-                      type="button"
-                      onClick={() => setHoldingSortAsc((s) => !s)}
-                      className="inline-flex items-center gap-1 hover:text-foreground"
-                    >
-                      Asset <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </th>
-                  <th className="px-3 py-2">Category</th>
-                  <th className="px-3 py-2">Market</th>
-                  <th className="px-3 py-2 text-right">Qty</th>
-                  <th className="px-3 py-2 text-right">Avg Cost</th>
-                  <th className="px-3 py-2 text-right">Current Price</th>
-                  <th className="px-3 py-2 text-right">Market Value</th>
-                  <th className="px-3 py-2 text-right">Total P&amp;L</th>
-                  <th className="py-2 pl-3 text-right">Return</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {filteredHoldings.slice(0, 8).map((h) => (
-                  <tr
-                    key={h.asset_id}
-                    onClick={() => router.push(`/portfolio/${h.asset_id}`)}
-                    className="cursor-pointer transition-colors hover:bg-muted/40"
-                  >
-                    <td className="py-2.5 pr-3">
-                      <div className="font-medium text-primary">{h.symbol}</div>
-                      <div className="max-w-[160px] truncate text-[11px] text-muted-foreground">
-                        {h.asset_name}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5">{h.asset_category.replace("_", " ")}</td>
-                    <td className="px-3 py-2.5">{h.market}</td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {formatQuantity(h.quantity)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {formatCurrency(h.weighted_average_cost, h.currency)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {h.latest_market_price !== null ? (
-                        <div>
-                          <div>{formatCurrency(h.latest_market_price, h.currency)}</div>
-                          {h.is_stale_price && (
-                            <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">
-                              Stale ({h.market_price_date})
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">
-                          Unavailable
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
+          {topHoldings.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+              No active holdings found.
+            </div>
+          ) : (
+            <div className="divide-y text-xs">
+              {topHoldings.map((h) => (
+                <div
+                  key={h.asset_id}
+                  onClick={() => router.push(`/portfolio/${h.asset_id}`)}
+                  className="flex cursor-pointer items-center justify-between py-2.5 transition-colors hover:bg-muted/40"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="font-medium text-primary">{h.symbol}</div>
+                    <div className="max-w-[140px] truncate text-[11px] text-muted-foreground">
+                      {h.asset_name}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-medium">
                       {h.current_market_value !== null
                         ? formatCurrency(h.current_market_value, h.currency)
                         : "Unavailable"}
-                    </td>
-                    <td
-                      className={`px-3 py-2.5 text-right font-mono font-semibold ${pnlTextClass(h.total_pnl)}`}
-                    >
-                      {formatPnL(h.total_pnl, h.currency)}
-                    </td>
-                    <td
-                      className={`py-2.5 pl-3 text-right font-mono font-semibold ${pnlTextClass(h.return_percentage)}`}
-                    >
-                      {formatPercentage(h.return_percentage)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                    </div>
+                    <div className={`text-[11px] ${pnlTextClass(h.total_pnl)}`}>
+                      {formatPnL(h.total_pnl, h.currency)} ({formatPercentage(h.return_percentage)})
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
-      {/* E & F. Recent Transactions + SIP Overview */}
-      <section className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border bg-card p-5 shadow-xs lg:col-span-2 space-y-4">
+        <div className="rounded-xl border bg-card p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Recent Transactions</h3>
             <Link href="/transactions" className="text-xs text-primary hover:underline">
@@ -422,51 +328,33 @@ export function DashboardView() {
               No transactions recorded yet.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b text-[11px] uppercase text-muted-foreground">
-                  <tr>
-                    <th className="py-2 pr-2">Asset</th>
-                    <th className="px-2 py-2">Type</th>
-                    <th className="px-2 py-2">Date</th>
-                    <th className="px-2 py-2 text-right">Qty</th>
-                    <th className="px-2 py-2 text-right">Price</th>
-                    <th className="py-2 pl-2 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {recentTxs.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-muted/30">
-                      <td className="py-2 pr-2 font-medium">
-                        <Link href={`/transactions/${tx.id}`} className="hover:underline">
-                          {tx.asset_detail.symbol}
-                        </Link>
-                      </td>
-                      <td className="px-2 py-2">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            tx.transaction_type === "BUY"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-100 text-rose-800"
-                          }`}
-                        >
-                          {tx.transaction_type}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2 font-mono">{tx.transaction_date}</td>
-                      <td className="px-2 py-2 text-right font-mono">
-                        {formatQuantity(tx.quantity)}
-                      </td>
-                      <td className="px-2 py-2 text-right font-mono">
-                        {formatCurrency(tx.unit_price, tx.currency)}
-                      </td>
-                      <td className="py-2 pl-2 text-right font-mono font-semibold">
-                        {formatCurrency(tx.net_value, tx.currency)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="divide-y text-xs">
+              {recentTxs.map((tx) => (
+                <div key={tx.id} className="flex items-center justify-between py-2.5">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Link href={`/transactions/${tx.id}`} className="font-medium hover:underline">
+                        {tx.asset_detail.symbol}
+                      </Link>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                          tx.transaction_type === "BUY"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {tx.transaction_type}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-muted-foreground">
+                      {tx.transaction_date}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono font-semibold">
+                    {formatCurrency(tx.net_value, tx.currency)}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
